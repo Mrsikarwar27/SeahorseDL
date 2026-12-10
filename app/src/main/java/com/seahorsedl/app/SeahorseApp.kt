@@ -28,7 +28,7 @@ class SeahorseApp : Application() {
         super.onCreate()
         Log.i(TAG, "SeahorseDL starting")
 
-        // [ApplicationScope] is backed by Dispatchers.IO. yt-dlp + ffmpeg + aria2c are
+        // [ApplicationScope] is backed by Dispatchers.IO. yt-dlp and ffmpeg are
         // extracted off the main thread and the first frame is never blocked.
         EngineBootstrap.warmUp(this, applicationScope)
 

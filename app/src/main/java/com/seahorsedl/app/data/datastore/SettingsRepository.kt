@@ -27,9 +27,9 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = false,
     val downloadFolderUri: String? = null,
     val defaultPreset: QualityPreset = QualityPreset.VIDEO_720,
+    val lastPreset: QualityPreset = QualityPreset.VIDEO_720,
     val lastEngineUpdateCheck: Long = 0L,
     val notificationPromptShown: Boolean = false
 )
@@ -41,9 +41,9 @@ class SettingsRepository @Inject constructor(
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val DOWNLOAD_FOLDER = stringPreferencesKey("download_folder_uri")
         val DEFAULT_PRESET = stringPreferencesKey("default_preset")
+        val LAST_PRESET = stringPreferencesKey("last_preset")
         val LAST_ENGINE_CHECK = longPreferencesKey("last_engine_update_check")
         val NOTIFICATION_PROMPT = booleanPreferencesKey("notification_prompt_shown")
     }
@@ -53,13 +53,16 @@ class SettingsRepository @Inject constructor(
             if (throwable is IOException) emit(emptyPreferences()) else throw throwable
         }
         .map { preferences ->
+            val defaultPreset = QualityPreset.fromKey(preferences[Keys.DEFAULT_PRESET])
             AppSettings(
                 themeMode = runCatching {
                     ThemeMode.valueOf(preferences[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
                 }.getOrDefault(ThemeMode.SYSTEM),
-                dynamicColor = preferences[Keys.DYNAMIC_COLOR] ?: false,
                 downloadFolderUri = preferences[Keys.DOWNLOAD_FOLDER],
-                defaultPreset = QualityPreset.fromKey(preferences[Keys.DEFAULT_PRESET]),
+                defaultPreset = defaultPreset,
+                lastPreset = preferences[Keys.LAST_PRESET]
+                    ?.let { QualityPreset.fromKey(it) }
+                    ?: defaultPreset,
                 lastEngineUpdateCheck = preferences[Keys.LAST_ENGINE_CHECK] ?: 0L,
                 notificationPromptShown = preferences[Keys.NOTIFICATION_PROMPT] ?: false
             )
@@ -69,10 +72,6 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.seahorseDataStore.edit { it[Keys.THEME_MODE] = mode.name }
-    }
-
-    suspend fun setDynamicColor(enabled: Boolean) {
-        context.seahorseDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
 
     suspend fun setDownloadFolder(uri: String?) {
@@ -87,6 +86,11 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setDefaultPreset(preset: QualityPreset) {
         context.seahorseDataStore.edit { it[Keys.DEFAULT_PRESET] = preset.key }
+    }
+
+    /** The preset used by the most recent download, pre-selected in the bottom sheet. */
+    suspend fun setLastPreset(preset: QualityPreset) {
+        context.seahorseDataStore.edit { it[Keys.LAST_PRESET] = preset.key }
     }
 
     suspend fun setLastEngineUpdateCheck(epochMillis: Long) {

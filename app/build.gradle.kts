@@ -53,7 +53,7 @@ android {
     }
 
     packaging {
-        // youtubedl-android ships native executables (python, ffmpeg, aria2c) that must be
+        // youtubedl-android ships native executables (python, ffmpeg) that must be
         // extracted to the filesystem before they can be executed.
         jniLibs {
             useLegacyPackaging = true
@@ -121,7 +121,6 @@ dependencies {
 
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
-    implementation(libs.youtubedl.aria2c)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

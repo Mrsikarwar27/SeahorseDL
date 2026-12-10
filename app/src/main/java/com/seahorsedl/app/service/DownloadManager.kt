@@ -10,7 +10,6 @@ import com.seahorsedl.app.data.db.DownloadTaskEntity
 import com.seahorsedl.app.data.db.HistoryDao
 import com.seahorsedl.app.data.db.HistoryEntity
 import com.seahorsedl.app.data.model.DownloadStatus
-import com.seahorsedl.app.data.model.DownloadSwitches
 import com.seahorsedl.app.data.model.MediaKind
 import com.seahorsedl.app.data.model.ProgressSnapshot
 import com.seahorsedl.app.data.model.QualityPreset
@@ -165,12 +164,6 @@ class DownloadManager @Inject constructor(
             ensureService()
 
             val preset = QualityPreset.fromKey(task.presetKey)
-            val switches = DownloadSwitches(
-                removeSponsorSegments = task.removeSponsorSegments,
-                embedSubtitles = task.embedSubtitles,
-                saveAudioInfo = task.saveAudioInfo,
-                fastConnections = task.fastConnections
-            )
             val totalBytes = task.sizeBytes
 
             var lastTick = 0L
@@ -180,8 +173,7 @@ class DownloadManager @Inject constructor(
             val outcome = engine.download(
                 taskId = task.id,
                 url = task.url,
-                preset = preset,
-                switches = switches
+                preset = preset
             ) { fraction, etaSeconds ->
                 val now = SystemClock.elapsedRealtime()
                 val downloaded = totalBytes?.let { (fraction * it).toLong() }

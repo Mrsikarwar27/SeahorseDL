@@ -1,10 +1,9 @@
 package com.seahorsedl.app.data.repository
 
+import com.seahorsedl.app.data.datastore.SettingsRepository
 import com.seahorsedl.app.data.db.DownloadTaskDao
 import com.seahorsedl.app.data.db.DownloadTaskEntity
-import com.seahorsedl.app.data.datastore.SettingsRepository
 import com.seahorsedl.app.data.model.DownloadStatus
-import com.seahorsedl.app.data.model.DownloadSwitches
 import com.seahorsedl.app.data.model.MediaKind
 import com.seahorsedl.app.data.model.PlaylistEntry
 import com.seahorsedl.app.data.model.ProgressSnapshot
@@ -42,14 +41,20 @@ class DownloadRepository @Inject constructor(
 
     suspend fun defaultPreset(): QualityPreset = settingsRepository.current().defaultPreset
 
+    /** The preset used by the previous download, shown pre-selected in the sheet. */
+    suspend fun lastPreset(): QualityPreset = settingsRepository.current().lastPreset
+
+    suspend fun setLastPreset(preset: QualityPreset) {
+        settingsRepository.setLastPreset(preset)
+    }
+
     suspend fun setDefaultPreset(preset: QualityPreset) {
         settingsRepository.setDefaultPreset(preset)
     }
 
     suspend fun enqueueSingle(
         info: VideoInfo,
-        preset: QualityPreset,
-        switches: DownloadSwitches
+        preset: QualityPreset
     ): Int {
         val size = info.sizes[preset] ?: SizeEstimate.Unknown
         val task = buildTask(
@@ -58,7 +63,6 @@ class DownloadRepository @Inject constructor(
             thumbnailUrl = info.thumbnailUrl,
             channel = info.channel,
             preset = preset,
-            switches = switches,
             size = size
         )
         manager.enqueue(listOf(task))
@@ -67,8 +71,7 @@ class DownloadRepository @Inject constructor(
 
     suspend fun enqueuePlaylist(
         entries: List<PlaylistEntry>,
-        preset: QualityPreset,
-        switches: DownloadSwitches
+        preset: QualityPreset
     ): Int {
         if (entries.isEmpty()) return 0
         val tasks = entries.map { entry ->
@@ -78,7 +81,6 @@ class DownloadRepository @Inject constructor(
                 thumbnailUrl = entry.thumbnailUrl,
                 channel = null,
                 preset = preset,
-                switches = switches,
                 size = entry.sizeFor(preset)
             )
         }
@@ -104,7 +106,6 @@ class DownloadRepository @Inject constructor(
         thumbnailUrl: String?,
         channel: String?,
         preset: QualityPreset,
-        switches: DownloadSwitches,
         size: SizeEstimate
     ): DownloadTaskEntity {
         val now = System.currentTimeMillis()
@@ -123,10 +124,6 @@ class DownloadRepository @Inject constructor(
             speedBytesPerSec = 0L,
             etaSeconds = 0L,
             errorMessage = null,
-            removeSponsorSegments = switches.removeSponsorSegments,
-            embedSubtitles = switches.embedSubtitles,
-            saveAudioInfo = switches.saveAudioInfo,
-            fastConnections = switches.fastConnections,
             createdAt = now,
             updatedAt = now
         )
