@@ -11,11 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +28,7 @@ import com.seahorsedl.app.data.datastore.SettingsRepository
 import com.seahorsedl.app.data.datastore.ThemeMode
 import com.seahorsedl.app.engine.UrlValidator
 import com.seahorsedl.app.ui.navigation.SeahorseRoot
+import com.seahorsedl.app.ui.splash.SplashScreen
 import com.seahorsedl.app.ui.theme.SeahorseTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -57,15 +62,23 @@ class MainActivity : ComponentActivity() {
                 darkTheme = darkTheme,
                 dynamicColor = settings.dynamicColor
             ) {
-                NotificationPermissionEffect(
-                    settings = settingsState,
-                    markPromptShown = { settingsRepository.setNotificationPromptShown(true) }
-                )
+                var showSplash by rememberSaveable { mutableStateOf(true) }
 
-                SeahorseRoot(
-                    sharedUrl = sharedUrl,
-                    onSharedUrlConsumed = { sharedUrl = null }
-                )
+                if (showSplash) {
+                    SplashScreen(onFinished = { showSplash = false })
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        NotificationPermissionEffect(
+                            settings = settingsState,
+                            markPromptShown = { settingsRepository.setNotificationPromptShown(true) }
+                        )
+
+                        SeahorseRoot(
+                            sharedUrl = sharedUrl,
+                            onSharedUrlConsumed = { sharedUrl = null }
+                        )
+                    }
+                }
             }
         }
     }

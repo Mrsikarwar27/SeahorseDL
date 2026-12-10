@@ -398,8 +398,7 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
                     "• Kotlin and Coroutines (Apache-2.0)\n" +
                     "• Hilt / Dagger (Apache-2.0)\n" +
                     "• Room and DataStore (Apache-2.0)\n" +
-                    "• Coil (Apache-2.0)\n\n" +
-                    "Only publicly available content is supported.",
+                    "• Coil (Apache-2.0)",
                 style = MaterialTheme.typography.bodyMedium,
                 overflow = TextOverflow.Visible
             )

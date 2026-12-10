@@ -9,21 +9,37 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
  */
 object PresetMapper {
 
-    fun applyPreset(request: YoutubeDLRequest, preset: QualityPreset) {
+    fun applyPreset(
+        request: YoutubeDLRequest,
+        preset: QualityPreset,
+        platform: UrlValidator.Platform = UrlValidator.Platform.YOUTUBE
+    ) {
+        if (platform == UrlValidator.Platform.INSTAGRAM) {
+            // Instagram only serves progressive MP4; there is no separate audio stream
+            // to merge, so pick the best single-file stream for every preset.
+            request.addOption("-f", "best[ext=mp4]/best")
+        }
+
         when (preset) {
             QualityPreset.VIDEO_MAX -> {
-                request.addOption("-f", "bv*+ba/b")
-                request.addOption("--merge-output-format", "mp4")
+                if (platform != UrlValidator.Platform.INSTAGRAM) {
+                    request.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b")
+                    request.addOption("--merge-output-format", "mp4")
+                }
             }
 
             QualityPreset.VIDEO_720 -> {
-                request.addOption("-f", "bv*[height<=720]+ba/b[height<=720]/b[height<=720]")
-                request.addOption("--merge-output-format", "mp4")
+                if (platform != UrlValidator.Platform.INSTAGRAM) {
+                    request.addOption("-f", "bv*[height<=720]+ba/b[height<=720]/b[height<=720]")
+                    request.addOption("--merge-output-format", "mp4")
+                }
             }
 
             QualityPreset.VIDEO_480 -> {
-                request.addOption("-f", "bv*[height<=480]+ba/b[height<=480]/b[height<=480]")
-                request.addOption("--merge-output-format", "mp4")
+                if (platform != UrlValidator.Platform.INSTAGRAM) {
+                    request.addOption("-f", "bv*[height<=480]+ba/b[height<=480]/b[height<=480]")
+                    request.addOption("--merge-output-format", "mp4")
+                }
             }
 
             QualityPreset.AUDIO_M4A -> {
@@ -58,13 +74,9 @@ object PresetMapper {
             request.addOption("--embed-metadata")
             request.addOption("--embed-thumbnail")
         }
-        if (switches.fastConnections) {
-            if (useAria2) {
-                request.addOption("--downloader", "aria2c")
-                request.addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M")
-            } else {
-                request.addOption("-N", "8")
-            }
+        if (switches.fastConnections && useAria2) {
+            request.addOption("--downloader", "aria2c")
+            request.addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M")
         }
     }
 
@@ -78,6 +90,7 @@ object PresetMapper {
         if (singleVideo) {
             request.addOption("--no-playlist")
         }
+        request.addOption("--concurrent-fragments", "8")
         request.addOption("--continue")
         request.addOption("--no-mtime")
         request.addOption("--newline")

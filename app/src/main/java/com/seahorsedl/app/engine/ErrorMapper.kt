@@ -22,10 +22,21 @@ object ErrorMapper {
 
             message.contains("private video") ||
                 message.contains("login required") ||
-                message.contains("sign in to confirm") ||
+                message.contains("login") ||
+                message.contains("log in") ||
+                message.contains("sign in") ||
+                message.contains("sign-in") ||
+                message.contains("cookies") ||
+                message.contains("rate-limit") ||
+                message.contains("checkpoint") ||
                 message.contains("members-only") ||
                 message.contains("this video is private") ||
+                message.contains("private") ||
                 message.contains("requested content is not available") ||
+                message.contains("not available") ||
+                message.contains("unavailable") ||
+                message.contains("does not exist") ||
+                message.contains("not found") ||
                 message.contains("not available in your country") -> NOT_PUBLIC
 
             message.contains("unsupported url") ||

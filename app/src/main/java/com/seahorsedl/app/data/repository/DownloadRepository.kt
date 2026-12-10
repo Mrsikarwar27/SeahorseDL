@@ -13,8 +13,9 @@ import com.seahorsedl.app.data.model.SizeEstimate
 import com.seahorsedl.app.data.model.VideoInfo
 import com.seahorsedl.app.engine.YtDlpEngine
 import com.seahorsedl.app.service.DownloadManager
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.sample
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,11 +33,18 @@ class DownloadRepository @Inject constructor(
 ) {
 
     val tasks: Flow<List<DownloadTaskEntity>> = taskDao.observeAll()
-    val progress: StateFlow<Map<String, ProgressSnapshot>> = manager.progress
+
+    /** UI progress is sampled so fast yt-dlp callbacks update the UI once per 500 ms. */
+    @OptIn(FlowPreview::class)
+    val progress: Flow<Map<String, ProgressSnapshot>> = manager.progress.sample(500L)
 
     suspend fun fetchInfo(url: String): Result<VideoInfo> = engine.fetchInfo(url)
 
     suspend fun defaultPreset(): QualityPreset = settingsRepository.current().defaultPreset
+
+    suspend fun setDefaultPreset(preset: QualityPreset) {
+        settingsRepository.setDefaultPreset(preset)
+    }
 
     suspend fun enqueueSingle(
         info: VideoInfo,
