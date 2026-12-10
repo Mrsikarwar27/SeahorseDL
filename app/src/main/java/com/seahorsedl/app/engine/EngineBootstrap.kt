@@ -5,6 +5,9 @@ import android.util.Log
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,6 +21,9 @@ object EngineBootstrap {
 
     private const val TAG = "EngineBootstrap"
     private const val INIT_TIMEOUT_SECONDS = 180L
+    private const val PREFS_NAME = "engine_bootstrap"
+    private const val KEY_BUNDLED_VERSION = "bundled_engine_version"
+    private const val BUNDLED_ENGINE_VERSION = "2026.12.06"
 
     private val latch = CountDownLatch(1)
     private val started = AtomicBoolean(false)
@@ -25,11 +31,12 @@ object EngineBootstrap {
     @Volatile
     private var failure: Throwable? = null
 
-    fun warmUp(context: Context) {
+    fun warmUp(context: Context, scope: CoroutineScope) {
         if (!started.compareAndSet(false, true)) return
         val appContext = context.applicationContext
-        Thread({
+        scope.launch {
             try {
+                seedBundledEngine(appContext)
                 YoutubeDL.init(appContext)
                 FFmpeg.init(appContext)
                 Aria2c.init(appContext)
@@ -40,7 +47,25 @@ object EngineBootstrap {
             } finally {
                 latch.countDown()
             }
-        }, "seahorse-engine-init").start()
+        }
+    }
+
+    /**
+     * The bundled yt-dlp is newer than the library's default build. On the first run
+     * after an app update, drop the engine copied by an older build so [YoutubeDL.init]
+     * installs the current bundled binary instead of keeping the stale one.
+     */
+    private fun seedBundledEngine(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val installed = prefs.getString(KEY_BUNDLED_VERSION, null)
+        if (installed == BUNDLED_ENGINE_VERSION) return
+
+        val baseDir = File(context.noBackupFilesDir, YoutubeDL.baseName)
+        val ytdlpDir = File(baseDir, YoutubeDL.ytdlpDirName)
+        runCatching { ytdlpDir.deleteRecursively() }
+            .onFailure { Log.w(TAG, "Unable to remove stale bundled engine", it) }
+
+        prefs.edit().putString(KEY_BUNDLED_VERSION, BUNDLED_ENGINE_VERSION).apply()
     }
 
     /**

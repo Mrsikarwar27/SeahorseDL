@@ -42,6 +42,8 @@ class YtDlpEngine @Inject constructor(
 
     private companion object {
         const val TAG = "YtDlpEngine"
+        const val INFO_CACHE_MAX_ENTRIES = 20
+        const val INFO_CACHE_TTL_MILLIS = 10 * 60 * 1000L
         val MEDIA_EXTENSIONS = setOf(
             "mp4", "mkv", "webm", "mov", "m4a", "mp3", "opus", "ogg", "aac", "flac", "wav"
         )
@@ -51,6 +53,14 @@ class YtDlpEngine @Inject constructor(
         ignoreUnknownKeys = true
         isLenient = true
         allowSpecialFloatingPointValues = true
+    }
+
+    private data class CachedInfo(val info: VideoInfo, val fetchedAt: Long)
+
+    private val infoCacheLock = Any()
+    private val infoCache = object : LinkedHashMap<String, CachedInfo>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedInfo>?): Boolean =
+            size > INFO_CACHE_MAX_ENTRIES
     }
 
     // ---------------------------------------------------------------- metadata
@@ -70,8 +80,11 @@ class YtDlpEngine @Inject constructor(
         }
     }
 
-    suspend fun fetchInfo(rawUrl: String, allowPlaylist: Boolean = true): Result<VideoInfo> =
-        withContext(Dispatchers.IO) {
+    suspend fun fetchInfo(rawUrl: String, allowPlaylist: Boolean = true): Result<VideoInfo> {
+        val cacheKey = "${rawUrl.trim()}|$allowPlaylist"
+        cachedInfo(cacheKey)?.let { return Result.success(it) }
+
+        return withContext(Dispatchers.IO) {
             runCatching {
                 val url = UrlValidator.normalizeOrNull(rawUrl)
                     ?: throw IllegalArgumentException(UrlValidator.UNSUPPORTED_MESSAGE)
@@ -105,8 +118,25 @@ class YtDlpEngine @Inject constructor(
                     throw IllegalStateException("The link did not return any information.")
                 }
                 parseInfo(output, url)
-            }
+            }.onSuccess { info -> cacheInfo(cacheKey, info) }
         }
+    }
+
+    private fun cachedInfo(key: String): VideoInfo? = synchronized(infoCacheLock) {
+        val cached = infoCache[key] ?: return@synchronized null
+        if (System.currentTimeMillis() - cached.fetchedAt <= INFO_CACHE_TTL_MILLIS) {
+            cached.info
+        } else {
+            infoCache.remove(key)
+            null
+        }
+    }
+
+    private fun cacheInfo(key: String, info: VideoInfo) {
+        synchronized(infoCacheLock) {
+            infoCache[key] = CachedInfo(info, System.currentTimeMillis())
+        }
+    }
 
     // ------------------------------------------------------------------ download
 
@@ -123,12 +153,17 @@ class YtDlpEngine @Inject constructor(
         onProgress: (progress: Float, etaSeconds: Long) -> Unit
     ): DownloadOutcome {
         EngineBootstrap.awaitReadyBlocking()
+        val normalizedUrl = UrlValidator.normalizeOrNull(url) ?: url
+        val platform = (UrlValidator.validate(normalizedUrl) as? UrlValidator.Result.Valid)
+            ?.platform
+            ?: UrlValidator.Platform.YOUTUBE
         val dir = fileExporter.tempDir(taskId)
         val template = File(dir, "%(title).120B [%(id)s].%(ext)s").absolutePath
 
         val first = attemptDownload(
             taskId = taskId,
-            url = url,
+            url = normalizedUrl,
+            platform = platform,
             preset = preset,
             switches = switches,
             outputTemplate = template,
@@ -140,9 +175,10 @@ class YtDlpEngine @Inject constructor(
         if (first is DownloadOutcome.Failure && switches.fastConnections && shouldFallbackFromAria(first.rawError)) {
             Log.w(TAG, "aria2c download failed, retrying with -N 8: ${first.rawError}")
             dir.listFiles()?.filter { it.name.endsWith(".aria2") }?.forEach { runCatching { it.delete() } }
-            return attemptDownload(
+            val fallback = attemptDownload(
                 taskId = taskId,
-                url = url,
+                url = normalizedUrl,
+                platform = platform,
                 preset = preset,
                 switches = switches,
                 outputTemplate = template,
@@ -150,13 +186,57 @@ class YtDlpEngine @Inject constructor(
                 useAria2 = false,
                 onProgress = onProgress
             )
+            if (fallback !is DownloadOutcome.Failure) return fallback
+            return retryAfterEngineUpdate(
+                taskId, normalizedUrl, platform, preset, switches, template, dir, onProgress
+            )
+        }
+
+        if (first is DownloadOutcome.Failure) {
+            return retryAfterEngineUpdate(
+                taskId, normalizedUrl, platform, preset, switches, template, dir, onProgress
+            )
         }
         return first
+    }
+
+    /**
+     * A failed download can be caused by an outdated extracted engine (common after an
+     * app update). Refresh yt-dlp, then try the same link once more before surfacing the
+     * error to the user.
+     */
+    private fun retryAfterEngineUpdate(
+        taskId: String,
+        url: String,
+        platform: UrlValidator.Platform,
+        preset: QualityPreset,
+        switches: DownloadSwitches,
+        outputTemplate: String,
+        dir: File,
+        onProgress: (Float, Long) -> Unit
+    ): DownloadOutcome {
+        runCatching {
+            YoutubeDL.updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+        }.onFailure { Log.w(TAG, "Engine update before retry failed", it) }
+
+        dir.listFiles()?.filter { it.name.endsWith(".aria2") }?.forEach { runCatching { it.delete() } }
+        return attemptDownload(
+            taskId = taskId,
+            url = url,
+            platform = platform,
+            preset = preset,
+            switches = switches,
+            outputTemplate = outputTemplate,
+            dir = dir,
+            useAria2 = false,
+            onProgress = onProgress
+        )
     }
 
     private fun attemptDownload(
         taskId: String,
         url: String,
+        platform: UrlValidator.Platform,
         preset: QualityPreset,
         switches: DownloadSwitches,
         outputTemplate: String,
@@ -167,7 +247,7 @@ class YtDlpEngine @Inject constructor(
         return try {
             val request = YoutubeDLRequest(url)
             PresetMapper.applyBaseDownloadOptions(request, outputTemplate, singleVideo = true)
-            PresetMapper.applyPreset(request, preset)
+            PresetMapper.applyPreset(request, preset, platform)
             PresetMapper.applySwitches(request, switches, useAria2)
 
             YoutubeDL.execute(request, taskId) { progress, etaSeconds, _ ->
