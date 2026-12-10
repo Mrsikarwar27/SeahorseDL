@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.AlertDialog
@@ -26,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -34,7 +36,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seahorsedl.app.BuildConfig
 import com.seahorsedl.app.data.datastore.ThemeMode
 import com.seahorsedl.app.data.model.QualityPreset
+import com.seahorsedl.app.data.model.formatBytes
 import com.seahorsedl.app.data.model.formatDate
 import com.seahorsedl.app.ui.components.SeahorseTopBar
 import com.seahorsedl.app.ui.components.SectionHeader
@@ -140,29 +143,6 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingRow(
-                        title = "Dynamic colour",
-                        supporting = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            "Match the colours of your wallpaper"
-                        } else {
-                            "Requires Android 12 or newer"
-                        },
-                        enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                viewModel.setDynamicColor(!state.settings.dynamicColor)
-                            }
-                        },
-                        trailing = {
-                            Switch(
-                                checked = state.settings.dynamicColor &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                                onCheckedChange = { viewModel.setDynamicColor(it) },
-                                enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                            )
-                        }
-                    )
                 }
             }
 
@@ -217,6 +197,11 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    StorageItem(
+                        freeBytes = state.storageFreeBytes,
+                        totalBytes = state.storageTotalBytes
                     )
                 }
             }
@@ -341,6 +326,50 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun StorageItem(
+    freeBytes: Long,
+    totalBytes: Long
+) {
+    val usedFraction = if (totalBytes > 0L) {
+        ((totalBytes - freeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Storage",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "${formatBytes(freeBytes)} free of ${formatBytes(totalBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        LinearProgressIndicator(
+            progress = { usedFraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    }
+}
+
+@Composable
 private fun PresetDialog(
     selected: QualityPreset,
     onSelect: (QualityPreset) -> Unit,
@@ -393,7 +422,6 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
                 text = "SeahorseDL stands on the shoulders of open-source projects:\n\n" +
                     "• yt-dlp and youtubedl-android (Unlicense / GPL-3.0)\n" +
                     "• FFmpeg (LGPL-2.1 / GPL-2.0)\n" +
-                    "• aria2 (GPL-2.0)\n" +
                     "• AndroidX, Jetpack Compose, Material 3 (Apache-2.0)\n" +
                     "• Kotlin and Coroutines (Apache-2.0)\n" +
                     "• Hilt / Dagger (Apache-2.0)\n" +

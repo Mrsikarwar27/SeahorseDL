@@ -19,13 +19,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,13 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.seahorsedl.app.data.model.DownloadSwitches
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.SizeEstimate
 import com.seahorsedl.app.data.model.VideoInfo
 import com.seahorsedl.app.data.model.formatDuration
 import com.seahorsedl.app.data.model.formatSizeEstimate
-import com.seahorsedl.app.ui.components.SettingRow
 import com.seahorsedl.app.ui.components.ThumbnailImage
 import com.seahorsedl.app.ui.theme.BottomSheetShape
 
@@ -49,21 +45,19 @@ import com.seahorsedl.app.ui.theme.BottomSheetShape
 @Composable
 fun DownloadSheet(
     info: VideoInfo,
-    defaultPreset: QualityPreset,
+    initialPreset: QualityPreset,
     onDismiss: () -> Unit,
-    onDownload: (QualityPreset, DownloadSwitches) -> Unit
+    onDownload: (QualityPreset) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var preset by rememberSaveable { mutableStateOf(defaultPreset) }
-    var switches by remember { mutableStateOf(DownloadSwitches()) }
-
-    val selectedSize: SizeEstimate = info.sizes[preset] ?: SizeEstimate.Unknown
+    var preset by rememberSaveable { mutableStateOf(initialPreset) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = BottomSheetShape,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
@@ -120,106 +114,55 @@ fun DownloadSheet(
                 }
             }
 
-            Text(
-                text = "Quality",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            PresetGroup(
+                label = "Video",
+                presets = QualityPreset.videoPresets,
+                sizes = info.sizes,
+                selected = preset,
+                onSelect = { preset = it }
             )
 
-            Column {
-                QualityPreset.entries.forEach { option ->
-                    PresetRow(
-                        preset = option,
-                        size = info.sizes[option] ?: SizeEstimate.Unknown,
-                        selected = preset == option,
-                        onSelect = { preset = option }
-                    )
-                }
-            }
-
-            Text(
-                text = "Options",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            PresetGroup(
+                label = "Audio",
+                presets = QualityPreset.audioPresets,
+                sizes = info.sizes,
+                selected = preset,
+                onSelect = { preset = it }
             )
-
-            Column {
-                SettingRow(
-                    title = "Remove sponsor segments",
-                    supporting = "Skips sponsor, self-promo and interaction sections",
-                    onClick = {
-                        switches = switches.copy(
-                            removeSponsorSegments = !switches.removeSponsorSegments
-                        )
-                    },
-                    trailing = {
-                        Switch(
-                            checked = switches.removeSponsorSegments,
-                            onCheckedChange = { checked ->
-                                switches = switches.copy(removeSponsorSegments = checked)
-                            }
-                        )
-                    }
-                )
-                SettingRow(
-                    title = "Embed subtitles",
-                    supporting = "English and Hindi subtitles when available",
-                    onClick = {
-                        switches = switches.copy(embedSubtitles = !switches.embedSubtitles)
-                    },
-                    trailing = {
-                        Switch(
-                            checked = switches.embedSubtitles,
-                            onCheckedChange = { checked ->
-                                switches = switches.copy(embedSubtitles = checked)
-                            }
-                        )
-                    }
-                )
-                SettingRow(
-                    title = "Save audio info",
-                    supporting = "Embeds metadata and cover art",
-                    onClick = {
-                        switches = switches.copy(saveAudioInfo = !switches.saveAudioInfo)
-                    },
-                    trailing = {
-                        Switch(
-                            checked = switches.saveAudioInfo,
-                            onCheckedChange = { checked ->
-                                switches = switches.copy(saveAudioInfo = checked)
-                            }
-                        )
-                    }
-                )
-                SettingRow(
-                    title = "Fast multi-connection",
-                    supporting = "Uses aria2c with 8 connections per download",
-                    onClick = {
-                        switches = switches.copy(fastConnections = !switches.fastConnections)
-                    },
-                    trailing = {
-                        Switch(
-                            checked = switches.fastConnections,
-                            onCheckedChange = { checked ->
-                                switches = switches.copy(fastConnections = checked)
-                            }
-                        )
-                    }
-                )
-            }
 
             Button(
-                onClick = { onDownload(preset, switches) },
+                onClick = { onDownload(preset) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(56.dp)
             ) {
-                Text(
-                    text = if (selectedSize.isKnown) {
-                        "Download · ${formatSizeEstimate(selectedSize)}"
-                    } else {
-                        "Download"
-                    }
+                Text("Download")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetGroup(
+    label: String,
+    presets: List<QualityPreset>,
+    sizes: Map<QualityPreset, SizeEstimate>,
+    selected: QualityPreset,
+    onSelect: (QualityPreset) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Column {
+            presets.forEach { option ->
+                PresetRow(
+                    preset = option,
+                    size = sizes[option] ?: SizeEstimate.Unknown,
+                    selected = selected == option,
+                    onSelect = { onSelect(option) }
                 )
             }
         }
@@ -251,7 +194,7 @@ private fun PresetRow(
                 .padding(start = 12.dp)
         ) {
             Text(
-                text = preset.title,
+                text = preset.shortLabel,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )

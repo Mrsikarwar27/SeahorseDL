@@ -6,15 +6,16 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 /**
- * Cards: 12dp, bottom sheets: 28dp top corners, buttons + chips: fully rounded.
+ * Flat, tonal surfaces: cards and fields use 16dp corners, sheets use 28dp top
+ * corners. No shadows anywhere.
  */
 val SeahorseShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = CircleShape,
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
 val BottomSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-val CardShape = RoundedCornerShape(12.dp)
+val CardShape = RoundedCornerShape(16.dp)

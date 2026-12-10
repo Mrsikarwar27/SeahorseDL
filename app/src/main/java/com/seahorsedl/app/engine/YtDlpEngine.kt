@@ -2,7 +2,6 @@ package com.seahorsedl.app.engine
 
 import android.content.Context
 import android.util.Log
-import com.seahorsedl.app.data.model.DownloadSwitches
 import com.seahorsedl.app.data.model.PlaylistEntry
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.SizeEstimate
@@ -143,13 +142,12 @@ class YtDlpEngine @Inject constructor(
     /**
      * Blocking download; call from a background dispatcher. Emits 0..1 progress and
      * ETA seconds from yt-dlp. Returns [DownloadOutcome.Interrupted] when the process
-     * was paused or cancelled.
+     * was paused or cancelled. All connection tuning is fixed internally.
      */
     fun download(
         taskId: String,
         url: String,
         preset: QualityPreset,
-        switches: DownloadSwitches,
         onProgress: (progress: Float, etaSeconds: Long) -> Unit
     ): DownloadOutcome {
         EngineBootstrap.awaitReadyBlocking()
@@ -165,36 +163,14 @@ class YtDlpEngine @Inject constructor(
             url = normalizedUrl,
             platform = platform,
             preset = preset,
-            switches = switches,
             outputTemplate = template,
             dir = dir,
-            useAria2 = switches.fastConnections,
             onProgress = onProgress
         )
 
-        if (first is DownloadOutcome.Failure && switches.fastConnections && shouldFallbackFromAria(first.rawError)) {
-            Log.w(TAG, "aria2c download failed, retrying with -N 8: ${first.rawError}")
-            dir.listFiles()?.filter { it.name.endsWith(".aria2") }?.forEach { runCatching { it.delete() } }
-            val fallback = attemptDownload(
-                taskId = taskId,
-                url = normalizedUrl,
-                platform = platform,
-                preset = preset,
-                switches = switches,
-                outputTemplate = template,
-                dir = dir,
-                useAria2 = false,
-                onProgress = onProgress
-            )
-            if (fallback !is DownloadOutcome.Failure) return fallback
-            return retryAfterEngineUpdate(
-                taskId, normalizedUrl, platform, preset, switches, template, dir, onProgress
-            )
-        }
-
         if (first is DownloadOutcome.Failure) {
             return retryAfterEngineUpdate(
-                taskId, normalizedUrl, platform, preset, switches, template, dir, onProgress
+                taskId, normalizedUrl, platform, preset, template, dir, onProgress
             )
         }
         return first
@@ -210,7 +186,6 @@ class YtDlpEngine @Inject constructor(
         url: String,
         platform: UrlValidator.Platform,
         preset: QualityPreset,
-        switches: DownloadSwitches,
         outputTemplate: String,
         dir: File,
         onProgress: (Float, Long) -> Unit
@@ -219,16 +194,13 @@ class YtDlpEngine @Inject constructor(
             YoutubeDL.updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
         }.onFailure { Log.w(TAG, "Engine update before retry failed", it) }
 
-        dir.listFiles()?.filter { it.name.endsWith(".aria2") }?.forEach { runCatching { it.delete() } }
         return attemptDownload(
             taskId = taskId,
             url = url,
             platform = platform,
             preset = preset,
-            switches = switches,
             outputTemplate = outputTemplate,
             dir = dir,
-            useAria2 = false,
             onProgress = onProgress
         )
     }
@@ -238,17 +210,14 @@ class YtDlpEngine @Inject constructor(
         url: String,
         platform: UrlValidator.Platform,
         preset: QualityPreset,
-        switches: DownloadSwitches,
         outputTemplate: String,
         dir: File,
-        useAria2: Boolean,
         onProgress: (Float, Long) -> Unit
     ): DownloadOutcome {
         return try {
             val request = YoutubeDLRequest(url)
-            PresetMapper.applyBaseDownloadOptions(request, outputTemplate, singleVideo = true)
-            PresetMapper.applyPreset(request, preset, platform)
-            PresetMapper.applySwitches(request, switches, useAria2)
+            PresetMapper.applyBaseDownloadOptions(request, outputTemplate, platform)
+            PresetMapper.applyPreset(request, preset)
 
             YoutubeDL.execute(request, taskId) { progress, etaSeconds, _ ->
                 val fraction = if (progress > 1f) progress / 100f else progress
@@ -276,12 +245,6 @@ class YtDlpEngine @Inject constructor(
         runCatching { YoutubeDL.destroyProcessById(processId) }
     }
 
-    private fun shouldFallbackFromAria(rawError: String?): Boolean {
-        val message = rawError?.lowercase().orEmpty()
-        return message.contains("aria2") ||
-            message.contains("external downloader") ||
-            message.contains("downloader")
-    }
 
     private fun findMediaFile(dir: File): File? {
         if (!dir.exists()) return null

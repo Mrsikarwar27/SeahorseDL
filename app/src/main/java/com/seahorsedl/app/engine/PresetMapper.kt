@@ -1,51 +1,45 @@
 package com.seahorsedl.app.engine
 
-import com.seahorsedl.app.data.model.DownloadSwitches
 import com.seahorsedl.app.data.model.QualityPreset
 import com.yausername.youtubedl_android.YoutubeDLRequest
 
 /**
- * Maps the five quality presets and the four switches onto yt-dlp arguments.
+ * Maps the five quality presets onto yt-dlp arguments. Connection tuning is fixed
+ * internally: no user-facing switches, no external downloader, no sponsor, subtitle
+ * or metadata work.
  */
 object PresetMapper {
 
+    private const val MAX_VIDEO =
+        "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b"
+    private const val VIDEO_720 =
+        "bv*[height<=720][ext=mp4]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]"
+    private const val VIDEO_480 =
+        "bv*[height<=480][ext=mp4]+ba[ext=m4a]/bv*[height<=480]+ba/b[height<=480]"
+
     fun applyPreset(
         request: YoutubeDLRequest,
-        preset: QualityPreset,
-        platform: UrlValidator.Platform = UrlValidator.Platform.YOUTUBE
+        preset: QualityPreset
     ) {
-        if (platform == UrlValidator.Platform.INSTAGRAM) {
-            // Instagram only serves progressive MP4; there is no separate audio stream
-            // to merge, so pick the best single-file stream for every preset.
-            request.addOption("-f", "best[ext=mp4]/best")
-        }
-
         when (preset) {
             QualityPreset.VIDEO_MAX -> {
-                if (platform != UrlValidator.Platform.INSTAGRAM) {
-                    request.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b")
-                    request.addOption("--merge-output-format", "mp4")
-                }
+                request.addOption("-f", MAX_VIDEO)
+                request.addOption("--merge-output-format", "mp4")
             }
 
             QualityPreset.VIDEO_720 -> {
-                if (platform != UrlValidator.Platform.INSTAGRAM) {
-                    request.addOption("-f", "bv*[height<=720]+ba/b[height<=720]/b[height<=720]")
-                    request.addOption("--merge-output-format", "mp4")
-                }
+                request.addOption("-f", VIDEO_720)
+                request.addOption("--merge-output-format", "mp4")
             }
 
             QualityPreset.VIDEO_480 -> {
-                if (platform != UrlValidator.Platform.INSTAGRAM) {
-                    request.addOption("-f", "bv*[height<=480]+ba/b[height<=480]/b[height<=480]")
-                    request.addOption("--merge-output-format", "mp4")
-                }
+                request.addOption("-f", VIDEO_480)
+                request.addOption("--merge-output-format", "mp4")
             }
 
             QualityPreset.AUDIO_M4A -> {
-                request.addOption("-x")
-                request.addOption("--audio-format", "m4a")
-                request.addOption("--audio-quality", "0")
+                // No conversion when the source already has an m4a audio stream.
+                request.addOption("-f", "ba[ext=m4a]/ba")
             }
 
             QualityPreset.AUDIO_MP3 -> {
@@ -56,46 +50,30 @@ object PresetMapper {
         }
     }
 
-    fun applySwitches(
-        request: YoutubeDLRequest,
-        switches: DownloadSwitches,
-        useAria2: Boolean
-    ) {
-        if (switches.removeSponsorSegments) {
-            request.addOption("--sponsorblock-remove", "sponsor,selfpromo,interaction")
-        }
-        if (switches.embedSubtitles) {
-            request.addOption("--write-subs")
-            request.addOption("--write-auto-subs")
-            request.addOption("--sub-langs", "en.*,hi")
-            request.addOption("--embed-subs")
-        }
-        if (switches.saveAudioInfo) {
-            request.addOption("--embed-metadata")
-            request.addOption("--embed-thumbnail")
-        }
-        if (switches.fastConnections && useAria2) {
-            request.addOption("--downloader", "aria2c")
-            request.addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M")
-        }
-    }
-
-    /** Always-on flags shared by every download. */
+    /**
+     * Always-on flags shared by every download. YouTube gets the fast multi-fragment
+     * path; Instagram deliberately gets no concurrency flags.
+     */
     fun applyBaseDownloadOptions(
         request: YoutubeDLRequest,
         outputTemplate: String,
-        singleVideo: Boolean
+        platform: UrlValidator.Platform
     ) {
         request.addOption("-o", outputTemplate)
-        if (singleVideo) {
-            request.addOption("--no-playlist")
-        }
-        request.addOption("--concurrent-fragments", "8")
+        request.addOption("--no-playlist")
         request.addOption("--continue")
         request.addOption("--no-mtime")
         request.addOption("--newline")
+        request.addOption("--retries", "10")
+        request.addOption("--fragment-retries", "10")
+        request.addOption("--socket-timeout", "15")
         request.addOption("--no-warnings")
         request.addOption("--no-cache-dir")
+
+        if (platform == UrlValidator.Platform.YOUTUBE) {
+            request.addOption("--concurrent-fragments", "8")
+            request.addOption("--http-chunk-size", "10M")
+        }
     }
 
     fun mimeTypeFor(preset: QualityPreset): String = when (preset) {

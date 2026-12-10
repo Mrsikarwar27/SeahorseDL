@@ -25,10 +25,6 @@ data class DownloadTaskEntity(
     val speedBytesPerSec: Long = 0L,
     val etaSeconds: Long = 0L,
     val errorMessage: String? = null,
-    val removeSponsorSegments: Boolean = false,
-    val embedSubtitles: Boolean = false,
-    val saveAudioInfo: Boolean = false,
-    val fastConnections: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long
 )

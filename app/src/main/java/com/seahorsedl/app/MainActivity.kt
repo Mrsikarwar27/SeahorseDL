@@ -59,8 +59,7 @@ class MainActivity : ComponentActivity() {
             }
 
             SeahorseTheme(
-                darkTheme = darkTheme,
-                dynamicColor = settings.dynamicColor
+                darkTheme = darkTheme
             ) {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
 

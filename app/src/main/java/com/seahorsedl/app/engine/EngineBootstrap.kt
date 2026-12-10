@@ -2,7 +2,6 @@ package com.seahorsedl.app.engine
 
 import android.content.Context
 import android.util.Log
-import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +12,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Initialises youtubedl-android (python + yt-dlp + ffmpeg + aria2c) on a background
+ * Initialises youtubedl-android (python + yt-dlp + ffmpeg) on a background
  * thread. The engine is unusable until [awaitReadyBlocking] returns, so every engine
  * entry point waits on the latch first.
  */
@@ -39,7 +38,6 @@ object EngineBootstrap {
                 seedBundledEngine(appContext)
                 YoutubeDL.init(appContext)
                 FFmpeg.init(appContext)
-                Aria2c.init(appContext)
                 Log.i(TAG, "yt-dlp engine ready: ${YoutubeDL.version(appContext)}")
             } catch (t: Throwable) {
                 failure = t

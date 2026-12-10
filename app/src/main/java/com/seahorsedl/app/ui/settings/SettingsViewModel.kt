@@ -1,5 +1,7 @@
 package com.seahorsedl.app.ui.settings
 
+import android.os.Environment
+import android.os.StatFs
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.seahorsedl.app.data.datastore.AppSettings
@@ -8,17 +10,21 @@ import com.seahorsedl.app.data.datastore.ThemeMode
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.engine.YtDlpEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val engineVersion: String? = null,
     val isUpdatingEngine: Boolean = false,
+    val storageFreeBytes: Long = 0L,
+    val storageTotalBytes: Long = 0L,
     val message: String? = null
 )
 
@@ -41,14 +47,11 @@ class SettingsViewModel @Inject constructor(
             val version = engine.getVersion()
             _uiState.update { it.copy(engineVersion = version) }
         }
+        refreshStorage()
     }
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
-    }
-
-    fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setDynamicColor(enabled) }
     }
 
     fun setDownloadFolder(uri: String?) {
@@ -57,6 +60,23 @@ class SettingsViewModel @Inject constructor(
 
     fun setDefaultPreset(preset: QualityPreset) {
         viewModelScope.launch { settingsRepository.setDefaultPreset(preset) }
+    }
+
+    fun refreshStorage() {
+        viewModelScope.launch {
+            val storage = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stat = StatFs(Environment.getDataDirectory().path)
+                    stat.availableBytes to stat.totalBytes
+                }.getOrNull()
+            } ?: return@launch
+            _uiState.update {
+                it.copy(
+                    storageFreeBytes = storage.first,
+                    storageTotalBytes = storage.second
+                )
+            }
+        }
     }
 
     fun updateEngine() {

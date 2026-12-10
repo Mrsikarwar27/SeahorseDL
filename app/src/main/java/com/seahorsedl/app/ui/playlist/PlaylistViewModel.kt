@@ -2,7 +2,6 @@ package com.seahorsedl.app.ui.playlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.seahorsedl.app.data.model.DownloadSwitches
 import com.seahorsedl.app.data.model.PlaylistEntry
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.repository.DownloadRepository
@@ -161,8 +160,7 @@ class PlaylistViewModel @Inject constructor(
             _uiState.update { it.copy(isDownloading = true) }
             val count = repository.enqueuePlaylist(
                 entries = targets.map { it.entry },
-                preset = state.preset,
-                switches = DownloadSwitches.None
+                preset = state.preset
             )
             _uiState.update { it.copy(isDownloading = false, enqueuedCount = count) }
         }
