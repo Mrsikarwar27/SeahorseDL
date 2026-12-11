@@ -11,8 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
+import com.seahorsedl.app.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,7 +69,7 @@ fun TasksScreen(
                     .padding(innerPadding)
             ) {
                 EmptyState(
-                    icon = Icons.Rounded.Download,
+                    icon = AppIcons.Download,
                     title = "No downloads yet",
                     message = "Links you start from Home show up here with live progress."
                 )

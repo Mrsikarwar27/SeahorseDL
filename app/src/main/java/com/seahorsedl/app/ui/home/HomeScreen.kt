@@ -21,10 +21,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
+import com.seahorsedl.app.ui.components.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -217,14 +215,14 @@ private fun HomeTopBar(
                 )
                 IconButton(onClick = onOpenTasks) {
                     Icon(
-                        imageVector = Icons.Rounded.Download,
+                        imageVector = AppIcons.Download,
                         contentDescription = "Tasks",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onOpenHistory) {
                     Icon(
-                        imageVector = Icons.Rounded.History,
+                        imageVector = AppIcons.History,
                         contentDescription = "History",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -264,7 +262,7 @@ private fun LinkInputSection(
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
+                        imageVector = AppIcons.ContentPaste,
                         contentDescription = "Paste link"
                     )
                 }

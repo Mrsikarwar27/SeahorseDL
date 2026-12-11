@@ -134,49 +134,134 @@ class HomeViewModel @Inject constructor(
                 val seq = ++requestSeq
                 lastAutoFetchedUrl = validation.normalizedUrl
                 _uiState.update { it.copy(url = validation.normalizedUrl) }
-                viewModelScope.launch {
-                    fetchAndOpen(validation, isAuto = false, seq = seq)
-                }
+                fetchAndOpen(validation, isAuto = false, seq = seq)
             }
         }
     }
 
-    private suspend fun fetchAndOpen(
+    private fun fetchAndOpen(
         validation: UrlValidator.Result.Valid,
         isAuto: Boolean,
         seq: Int
     ) {
-        lastAutoFetchedUrl = validation.normalizedUrl
+        val url = validation.normalizedUrl
+        lastAutoFetchedUrl = url
         if (seq != requestSeq) return
-        _uiState.update { it.copy(isAnalyzing = true, errorMessage = null) }
 
-        val result = repository.fetchInfo(validation.normalizedUrl)
-        if (seq != requestSeq) return
-        result.fold(
-            onSuccess = { info ->
-                if (info.isPlaylist) {
-                    _uiState.update {
-                        it.copy(isAnalyzing = false, navigateToPlaylist = validation.normalizedUrl)
+        // 1. Check if we already have fully cached VideoInfo (with sizes)
+        val cached = repository.getCachedInfo(url)
+        if (cached != null && !cached.isPlaylist) {
+            _uiState.update {
+                it.copy(
+                    isAnalyzing = false,
+                    sheetInfo = cached,
+                    errorMessage = null
+                )
+            }
+            return
+        }
+
+        // 2. Build initial lightweight VideoInfo for instant sheet presentation (< 300ms)
+        val platform = validation.platform
+        val initialTitle = when (platform) {
+            UrlValidator.Platform.YOUTUBE -> "YouTube Video"
+            UrlValidator.Platform.INSTAGRAM -> "Instagram Reel"
+        }
+        val initialThumb = if (platform == UrlValidator.Platform.YOUTUBE) {
+            com.seahorsedl.app.engine.LightweightMetadataFetcher.extractYouTubeThumbnail(url)
+        } else null
+
+        val initialInfo = VideoInfo(
+            url = url,
+            id = com.seahorsedl.app.engine.LightweightMetadataFetcher.extractYouTubeId(url) ?: "",
+            title = initialTitle,
+            channel = null,
+            thumbnailUrl = initialThumb,
+            durationSeconds = null,
+            isPlaylist = false,
+            entries = emptyList(),
+            sizes = emptyMap()
+        )
+
+        // 3. Open sheet immediately
+        _uiState.update {
+            it.copy(
+                isAnalyzing = false,
+                sheetInfo = initialInfo,
+                errorMessage = null
+            )
+        }
+
+        // 4. Lightweight HTTP fetch for YouTube (oEmbed) to update title & thumbnail without yt-dlp
+        if (platform == UrlValidator.Platform.YOUTUBE) {
+            viewModelScope.launch {
+                val oembed = com.seahorsedl.app.engine.LightweightMetadataFetcher.fetchYouTubeOEmbed(url)
+                if (seq == requestSeq && oembed != null) {
+                    _uiState.update { state ->
+                        val current = state.sheetInfo
+                        if (current != null && current.url == url) {
+                            val updated = current.copy(
+                                title = oembed.title.ifBlank { current.title },
+                                channel = oembed.authorName ?: current.channel,
+                                thumbnailUrl = oembed.thumbnailUrl ?: current.thumbnailUrl
+                            )
+                            state.copy(sheetInfo = updated)
+                        } else {
+                            state
+                        }
                     }
-                } else {
-                    _uiState.update {
-                        it.copy(isAnalyzing = false, sheetInfo = info)
-                    }
-                }
-            },
-            onFailure = { throwable ->
-                if (!isAuto) {
-                    _uiState.update {
-                        it.copy(
-                            isAnalyzing = false,
-                            errorMessage = ErrorMapper.toUserMessage(throwable.message)
-                        )
-                    }
-                } else {
-                    _uiState.update { it.copy(isAnalyzing = false) }
                 }
             }
-        )
+        }
+
+        // 5. Background yt-dlp fetch for full sizes and playlist detection
+        viewModelScope.launch {
+            val result = repository.fetchInfo(url)
+            if (seq != requestSeq) return@launch
+            result.fold(
+                onSuccess = { fullInfo ->
+                    if (fullInfo.isPlaylist) {
+                        _uiState.update {
+                            it.copy(
+                                sheetInfo = null,
+                                navigateToPlaylist = url
+                            )
+                        }
+                    } else {
+                        _uiState.update { state ->
+                            val current = state.sheetInfo
+                            if (current != null && current.url == url) {
+                                val mergedTitle = if (fullInfo.title.isNotBlank() &&
+                                    fullInfo.title != "YouTube Video" &&
+                                    fullInfo.title != "Instagram Reel"
+                                ) fullInfo.title else current.title
+
+                                val mergedInfo = current.copy(
+                                    id = fullInfo.id.ifBlank { current.id },
+                                    title = mergedTitle,
+                                    channel = fullInfo.channel ?: current.channel,
+                                    thumbnailUrl = fullInfo.thumbnailUrl ?: current.thumbnailUrl,
+                                    durationSeconds = fullInfo.durationSeconds ?: current.durationSeconds,
+                                    sizes = fullInfo.sizes
+                                )
+                                state.copy(sheetInfo = mergedInfo)
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                },
+                onFailure = { throwable ->
+                    if (!isAuto && _uiState.value.sheetInfo == null) {
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = ErrorMapper.toUserMessage(throwable.message)
+                            )
+                        }
+                    }
+                }
+            )
+        }
     }
 
     fun dismissSheet() {

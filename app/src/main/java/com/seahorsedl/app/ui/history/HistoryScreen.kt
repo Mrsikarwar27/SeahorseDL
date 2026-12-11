@@ -22,9 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import com.seahorsedl.app.ui.components.AppIcons
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -136,7 +136,7 @@ fun HistoryScreen(
 
             if (state.items.isEmpty()) {
                 EmptyState(
-                    icon = Icons.Rounded.History,
+                    icon = AppIcons.History,
                     title = if (state.allItems.isEmpty()) "Nothing here yet" else "No matches",
                     message = if (state.allItems.isEmpty()) {
                         "Completed downloads are kept here so you can open or share them later."

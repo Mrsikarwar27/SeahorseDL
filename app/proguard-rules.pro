@@ -3,6 +3,8 @@
 
 # Room entities / generated implementations
 -keep class com.seahorsedl.app.data.db.** { *; }
+-keep class com.seahorsedl.app.data.model.** { *; }
+-keep class com.seahorsedl.app.engine.** { *; }
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**
 
@@ -43,5 +45,4 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Kotlin metadata used by reflection-based libraries.
--keep class kotlin.Metadata { *; }
+

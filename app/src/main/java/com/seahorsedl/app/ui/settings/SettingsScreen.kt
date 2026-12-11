@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
+import com.seahorsedl.app.ui.components.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
@@ -55,15 +56,18 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seahorsedl.app.BuildConfig
+import com.seahorsedl.app.R
 import com.seahorsedl.app.data.datastore.ThemeMode
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.formatBytes
 import com.seahorsedl.app.data.model.formatDate
+import com.seahorsedl.app.ui.components.SeahorseLogo
 import com.seahorsedl.app.ui.components.SeahorseTopBar
 import com.seahorsedl.app.ui.components.SectionHeader
 import com.seahorsedl.app.ui.components.SettingRow
 
-private const val GITHUB_URL = "https://github.com/seahorsedl/SeahorseDL"
+private const val GITHUB_PROFILE_URL = "https://github.com/Mrsikarwar27"
+private const val GITHUB_ISSUES_URL = "https://github.com/Mrsikarwar27/SeahorseDL/issues"
 
 @Composable
 fun SettingsScreen(
@@ -155,7 +159,7 @@ fun SettingsScreen(
                         onClick = { folderLauncher.launch(null) },
                         trailing = {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = AppIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -168,7 +172,7 @@ fun SettingsScreen(
                         onClick = { showPresetDialog = true },
                         trailing = {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = AppIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -254,17 +258,45 @@ fun SettingsScreen(
             item { SectionHeader("About") }
             item {
                 SettingsCard {
-                    SettingRow(
-                        title = "SeahorseDL",
-                        supporting = "Version ${BuildConfig.VERSION_NAME} · Save it. Simply."
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        SeahorseLogo(size = 72.dp)
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.app_tagline),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                        Text(
+                            text = "Version ${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                        Text(
+                            text = "Made by Vijay Singh Sikarwar",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SettingRow(
-                        title = "Open-source licenses",
-                        onClick = { showLicenses = true },
+                        title = "GitHub",
+                        onClick = { openUrl(context, GITHUB_PROFILE_URL) },
                         trailing = {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = AppIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -272,18 +304,23 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SettingRow(
-                        title = "GitHub",
-                        supporting = "Report issues and star the project",
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_URL))
-                                )
-                            }
-                        },
+                        title = "Report an issue",
+                        onClick = { openUrl(context, GITHUB_ISSUES_URL) },
                         trailing = {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = AppIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingRow(
+                        title = "Open-source licenses",
+                        onClick = { showLicenses = true },
+                        trailing = {
+                            Icon(
+                                imageVector = AppIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -466,6 +503,12 @@ private fun notificationsEnabled(context: Context): Boolean {
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
     return permissionGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+}
+
+private fun openUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
 }
 
 private fun openNotificationSettings(context: Context) {

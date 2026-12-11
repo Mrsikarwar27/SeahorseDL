@@ -17,9 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PlaylistPlay
+import com.seahorsedl.app.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,7 +108,7 @@ fun PlaylistScreen(
                         .padding(innerPadding)
                 ) {
                     EmptyState(
-                        icon = Icons.Rounded.ErrorOutline,
+                        icon = AppIcons.ErrorOutline,
                         title = "Couldn't load this playlist",
                         message = state.errorMessage ?: "Something went wrong. Please try again."
                     )

@@ -37,6 +37,8 @@ class DownloadRepository @Inject constructor(
     @OptIn(FlowPreview::class)
     val progress: Flow<Map<String, ProgressSnapshot>> = manager.progress.sample(500L)
 
+    fun getCachedInfo(url: String): VideoInfo? = engine.getCachedInfo(url)
+
     suspend fun fetchInfo(url: String): Result<VideoInfo> = engine.fetchInfo(url)
 
     suspend fun defaultPreset(): QualityPreset = settingsRepository.current().defaultPreset

@@ -150,6 +150,7 @@ private fun PresetGroup(
     selected: QualityPreset,
     onSelect: (QualityPreset) -> Unit
 ) {
+    val hasSizes = sizes.isNotEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = label,
@@ -161,6 +162,7 @@ private fun PresetGroup(
                 PresetRow(
                     preset = option,
                     size = sizes[option] ?: SizeEstimate.Unknown,
+                    hasSizes = hasSizes,
                     selected = selected == option,
                     onSelect = { onSelect(option) }
                 )
@@ -173,6 +175,7 @@ private fun PresetGroup(
 private fun PresetRow(
     preset: QualityPreset,
     size: SizeEstimate,
+    hasSizes: Boolean,
     selected: Boolean,
     onSelect: () -> Unit
 ) {
@@ -199,7 +202,7 @@ private fun PresetRow(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = formatSizeEstimate(size),
+                text = if (!hasSizes) "—" else formatSizeEstimate(size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

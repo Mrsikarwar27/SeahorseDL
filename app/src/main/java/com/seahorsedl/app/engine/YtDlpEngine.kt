@@ -79,6 +79,15 @@ class YtDlpEngine @Inject constructor(
         }
     }
 
+    fun getCachedInfo(rawUrl: String): VideoInfo? {
+        val url = UrlValidator.normalizeOrNull(rawUrl) ?: rawUrl
+        val withPlaylist = cachedInfo("${url.trim()}|true")
+        if (withPlaylist != null && withPlaylist.sizes.isNotEmpty()) return withPlaylist
+        val withoutPlaylist = cachedInfo("${url.trim()}|false")
+        if (withoutPlaylist != null && withoutPlaylist.sizes.isNotEmpty()) return withoutPlaylist
+        return withPlaylist ?: withoutPlaylist
+    }
+
     suspend fun fetchInfo(rawUrl: String, allowPlaylist: Boolean = true): Result<VideoInfo> {
         val cacheKey = "${rawUrl.trim()}|$allowPlaylist"
         cachedInfo(cacheKey)?.let { return Result.success(it) }
@@ -95,7 +104,12 @@ class YtDlpEngine @Inject constructor(
                 request.addOption("--no-cache-dir")
                 request.addOption("--no-mtime")
                 request.addOption("--ignore-config")
-                if (!allowPlaylist) request.addOption("--no-playlist")
+                if (url.contains("youtube.com") || url.contains("youtu.be")) {
+                    request.addOption("--extractor-args", "youtube:player_client=android")
+                }
+                if (!allowPlaylist || (!url.contains("/playlist?") && !url.contains("list="))) {
+                    request.addOption("--no-playlist")
+                }
 
                 val output = try {
                     YoutubeDL.execute(request).out
@@ -103,7 +117,7 @@ class YtDlpEngine @Inject constructor(
                     // A playlist with deleted/private entries can make yt-dlp exit non-zero
                     // even though the playlist itself is readable. Retry flat, without
                     // per-item formats, so the user still sees the public entries.
-                    if (!url.contains("/playlist?")) throw t
+                    if (!url.contains("/playlist?") && !url.contains("list=")) throw t
                     val flatRequest = YoutubeDLRequest(url)
                     flatRequest.addOption("--dump-single-json")
                     flatRequest.addOption("--flat-playlist")
