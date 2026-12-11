@@ -1,5 +1,9 @@
 # SeahorseDL
 
+<p align="center">
+  <img src="assets/logo.png" alt="SeahorseDL logo" width="180">
+</p>
+
 **Save it. Simply.** A small, focused downloader for public YouTube and Instagram content.
 No accounts, no cookies, no sign-in. Five quality presets, a real queue, live progress and
 on-device history.
