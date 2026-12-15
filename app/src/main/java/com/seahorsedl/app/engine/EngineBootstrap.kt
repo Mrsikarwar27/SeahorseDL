@@ -22,7 +22,7 @@ object EngineBootstrap {
     private const val INIT_TIMEOUT_SECONDS = 180L
     private const val PREFS_NAME = "engine_bootstrap"
     private const val KEY_BUNDLED_VERSION = "bundled_engine_version"
-    private const val BUNDLED_ENGINE_VERSION = "2026.12.06"
+    const val BUNDLED_ENGINE_VERSION = "2026.12.06"
 
     private val latch = CountDownLatch(1)
     private val started = AtomicBoolean(false)

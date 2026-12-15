@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -55,9 +56,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.seahorsedl.app.BuildConfig
 import com.seahorsedl.app.R
 import com.seahorsedl.app.data.datastore.ThemeMode
+import com.seahorsedl.app.data.datastore.EngineChannel
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.formatBytes
 import com.seahorsedl.app.data.model.formatDate
@@ -107,6 +108,14 @@ fun SettingsScreen(
         if (message != null) {
             snackbarHostState.showSnackbar(message)
             viewModel.consumeMessage()
+        }
+    }
+
+    LaunchedEffect(state.updateCheckToast) {
+        val toast = state.updateCheckToast
+        if (toast != null) {
+            Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
+            viewModel.consumeUpdateCheckToast()
         }
     }
 
@@ -218,6 +227,37 @@ fun SettingsScreen(
                         supporting = state.engineVersion ?: "Checking…"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = "Update channel",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        ) {
+                            EngineChannel.entries.forEachIndexed { index, channel ->
+                                SegmentedButton(
+                                    selected = state.settings.engineChannel == channel,
+                                    onClick = { viewModel.setEngineChannel(channel) },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = EngineChannel.entries.size
+                                    ),
+                                    label = {
+                                        Text(if (channel == EngineChannel.NIGHTLY) "Nightly" else "Stable")
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SettingRow(
                         title = "Last update check",
                         supporting = if (state.settings.lastEngineUpdateCheck == 0L) {
@@ -248,7 +288,7 @@ fun SettingsScreen(
                                     modifier = Modifier.padding(start = 8.dp)
                                 )
                             } else {
-                                Text("Update engine")
+                                Text("Update engine now")
                             }
                         }
                     }
@@ -278,10 +318,18 @@ fun SettingsScreen(
                             modifier = Modifier.padding(top = 2.dp)
                         )
                         Text(
-                            text = "Version ${BuildConfig.VERSION_NAME}",
+                            text = "Version ${state.appVersionName} (${state.appVersionCode})",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
+                        )
+                        Text(
+                            text = state.availableUpdateVersion?.let {
+                                "New update available — SeahorseDL v$it"
+                            } ?: "SeahorseDL is up to date",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
                         Text(
                             text = "Made by Vijay Singh Sikarwar",
@@ -289,6 +337,32 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp)
                         )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = viewModel::checkForUpdates,
+                            enabled = !state.isCheckingUpdate
+                        ) {
+                            if (state.isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "Checking…",
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            } else {
+                                Text("Check for updates")
+                            }
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SettingRow(
@@ -486,6 +560,7 @@ private fun presetSizeHint(preset: QualityPreset): String = when (preset) {
     QualityPreset.VIDEO_480 -> "Video up to 480p as MP4"
     QualityPreset.AUDIO_M4A -> "Audio only, M4A"
     QualityPreset.AUDIO_MP3 -> "Audio only, MP3"
+    QualityPreset.PHOTO -> "Instagram photos at highest resolution"
 }
 
 private fun folderLabel(uri: String?): String {

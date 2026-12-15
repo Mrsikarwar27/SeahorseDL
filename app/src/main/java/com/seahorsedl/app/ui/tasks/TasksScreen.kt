@@ -55,7 +55,7 @@ fun TasksScreen(
                 actions = {
                     if (state.hasFailed) {
                         TextButton(onClick = viewModel::retryAllFailed) {
-                            Text("Retry all failed")
+                            Text("Retry all")
                         }
                     }
                 }

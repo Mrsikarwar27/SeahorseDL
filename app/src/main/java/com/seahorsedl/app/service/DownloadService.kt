@@ -3,7 +3,10 @@ package com.seahorsedl.app.service
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.core.app.ServiceCompat
 import com.seahorsedl.app.data.db.DownloadTaskDao
 import com.seahorsedl.app.data.model.DownloadStatus
@@ -36,6 +39,8 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var sawActiveTask = false
+    private var lastNotificationAt = 0L
+    private var lastNotifiedTaskId: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -52,7 +57,14 @@ class DownloadService : Service() {
                 } else {
                     sawActiveTask = true
                     val task = active.first()
-                    notifications.updateProgress(task, progress[task.id])
+                    val now = SystemClock.elapsedRealtime()
+                    val shouldNotify = task.id != lastNotifiedTaskId ||
+                        now - lastNotificationAt >= NOTIFICATION_THROTTLE_MILLIS
+                    if (shouldNotify) {
+                        lastNotificationAt = now
+                        lastNotifiedTaskId = task.id
+                        notifications.updateProgress(task, progress[task.id])
+                    }
                 }
             }
         }
@@ -74,6 +86,25 @@ class DownloadService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Android 15 enforces a six-hour dataSync budget. Pause the active work cleanly
+     * (.part files are kept) instead of letting the system kill the process.
+     */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    override fun onTimeout(startId: Int) {
+        handleTimeout()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleTimeout()
+    }
+
+    private fun handleTimeout() {
+        manager.progress.value.keys.forEach { manager.pause(it) }
+        stopSafely()
+    }
 
     override fun onDestroy() {
         scope.cancel()
@@ -102,5 +133,6 @@ class DownloadService : Service() {
         const val EXTRA_TASK_ID = "com.seahorsedl.app.extra.TASK_ID"
         const val NOTIFICATION_ID = 1001
         private const val ORPHAN_GRACE_MILLIS = 3_000L
+        private const val NOTIFICATION_THROTTLE_MILLIS = 1_000L
     }
 }

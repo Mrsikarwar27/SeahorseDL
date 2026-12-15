@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -64,6 +65,7 @@ import com.seahorsedl.app.engine.UrlValidator
 import com.seahorsedl.app.ui.components.SeahorseLogo
 import com.seahorsedl.app.ui.components.ThumbnailImage
 import com.seahorsedl.app.ui.sheet.DownloadSheet
+import com.seahorsedl.app.ui.sheet.PhotoSheet
 import java.io.File
 
 @Composable
@@ -83,7 +85,7 @@ fun HomeScreen(
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
-            viewModel.onSharedUrl(sharedUrl)
+            viewModel.onLinkReceived(sharedUrl)
             onSharedUrlConsumed()
         }
     }
@@ -93,14 +95,22 @@ fun HomeScreen(
         if (!sharedUrl.isNullOrBlank()) return@LaunchedEffect
         if (viewModel.uiState.value.url.isNotBlank()) return@LaunchedEffect
         val firstUrl = UrlValidator.firstUrl(clipboard.getText()?.text)
-        if (firstUrl != null) viewModel.onPaste(firstUrl)
+        if (firstUrl != null) viewModel.onLinkReceived(firstUrl)
     }
 
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage
         if (message != null) {
-            snackbarHostState.showSnackbar(message)
+            val retryable = state.canRetry
             viewModel.consumeError()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (retryable) "Retry" else null,
+                withDismissAction = retryable
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.analyze()
+            }
         }
     }
 
@@ -146,7 +156,7 @@ fun HomeScreen(
                 state = state,
                 onUrlChange = viewModel::onUrlChange,
                 onPaste = { pasted ->
-                    viewModel.onPaste(pasted)
+                    viewModel.onLinkReceived(pasted)
                 },
                 onAnalyze = viewModel::analyze
             )
@@ -174,12 +184,20 @@ fun HomeScreen(
     }
 
     state.sheetInfo?.let { info ->
-        DownloadSheet(
-            info = info,
-            initialPreset = state.lastPreset,
-            onDismiss = viewModel::dismissSheet,
-            onDownload = viewModel::download
-        )
+        if (info.isPhotoPost) {
+            PhotoSheet(
+                info = info,
+                onDismiss = viewModel::dismissSheet,
+                onDownload = viewModel::downloadSlides
+            )
+        } else {
+            DownloadSheet(
+                info = info,
+                initialPreset = state.lastPreset,
+                onDismiss = viewModel::dismissSheet,
+                onDownload = viewModel::download
+            )
+        }
     }
 }
 

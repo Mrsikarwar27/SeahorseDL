@@ -11,14 +11,14 @@ plugins {
 
 android {
     namespace = "com.seahorsedl.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.seahorsedl.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.2.3"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -33,6 +33,7 @@ android {
             isMinifyEnabled = false
         }
         release {
+            // Same signing key as the earlier releases.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
@@ -59,6 +60,18 @@ android {
         // extracted to the filesystem before they can be executed.
         jniLibs {
             useLegacyPackaging = true
+            // ytdlnis_packages.python provides Python 3.14 + curl_cffi + QuickJS.
+            // It must win over the older Python 3.12 bundled with youtubedl-android.
+            pickFirsts += setOf(
+                "**/libpython.so",
+                "**/libpython.zip.so",
+                "**/libqjs.so"
+            )
+            keepDebugSymbols += setOf(
+                "**/libpython.so",
+                "**/libpython.zip.so",
+                "**/libqjs.so"
+            )
         }
         resources {
             excludes += setOf(
@@ -120,6 +133,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
+    implementation(libs.ytdlnis.python)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
 

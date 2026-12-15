@@ -5,11 +5,13 @@ import com.seahorsedl.app.data.db.DownloadTaskDao
 import com.seahorsedl.app.data.db.DownloadTaskEntity
 import com.seahorsedl.app.data.model.DownloadStatus
 import com.seahorsedl.app.data.model.MediaKind
+import com.seahorsedl.app.data.model.MediaSlide
 import com.seahorsedl.app.data.model.PlaylistEntry
 import com.seahorsedl.app.data.model.ProgressSnapshot
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.SizeEstimate
 import com.seahorsedl.app.data.model.VideoInfo
+import com.seahorsedl.app.engine.UrlValidator
 import com.seahorsedl.app.engine.YtDlpEngine
 import com.seahorsedl.app.service.DownloadManager
 import kotlinx.coroutines.FlowPreview
@@ -58,6 +60,9 @@ class DownloadRepository @Inject constructor(
         info: VideoInfo,
         preset: QualityPreset
     ): Int {
+        if (info.isPhotoPost && info.slides.isNotEmpty()) {
+            return enqueueSlides(info, info.slides, preset)
+        }
         val size = info.sizes[preset] ?: SizeEstimate.Unknown
         val task = buildTask(
             url = info.url,
@@ -90,6 +95,51 @@ class DownloadRepository @Inject constructor(
         return tasks.size
     }
 
+    /**
+     * Queues the selected Instagram carousel slides. Photo slides download the
+     * highest-resolution image URL directly; video slides use the carousel index so
+     * yt-dlp downloads that exact entry as video.
+     */
+    suspend fun enqueueSlides(
+        info: VideoInfo,
+        slides: List<MediaSlide>,
+        preset: QualityPreset
+    ): Int {
+        if (slides.isEmpty()) return 0
+        // A photo carousel may contain video slides. They always download as video,
+        // even when the last remembered preset was audio-only.
+        val videoPreset = if (preset.isVideo) preset else QualityPreset.VIDEO_MAX
+        val tasks = slides.map { slide ->
+            if (slide.isVideo) {
+                buildTask(
+                    url = info.url,
+                    title = "${info.title} · ${slide.index}",
+                    thumbnailUrl = slide.thumbnailUrl ?: info.thumbnailUrl,
+                    channel = info.channel,
+                    preset = videoPreset,
+                    size = info.sizes[videoPreset] ?: SizeEstimate.Unknown,
+                    playlistIndex = slide.index,
+                    isPhoto = false
+                )
+            } else {
+                val imageUrl = slide.imageUrl
+                if (imageUrl.isNullOrBlank()) return@map null
+                buildTask(
+                    url = info.url,
+                    title = "${info.title} · ${slide.index}",
+                    thumbnailUrl = slide.thumbnailUrl ?: imageUrl,
+                    channel = info.channel,
+                    preset = QualityPreset.PHOTO,
+                    size = SizeEstimate.Unknown,
+                    playlistIndex = slide.index,
+                    isPhoto = true
+                )
+            }
+        }.filterNotNull()
+        manager.enqueue(tasks)
+        return tasks.size
+    }
+
     fun pause(taskId: String) = manager.pause(taskId)
 
     fun resume(taskId: String) = manager.resume(taskId)
@@ -108,7 +158,9 @@ class DownloadRepository @Inject constructor(
         thumbnailUrl: String?,
         channel: String?,
         preset: QualityPreset,
-        size: SizeEstimate
+        size: SizeEstimate,
+        playlistIndex: Int? = null,
+        isPhoto: Boolean = false
     ): DownloadTaskEntity {
         val now = System.currentTimeMillis()
         return DownloadTaskEntity(
@@ -118,7 +170,11 @@ class DownloadRepository @Inject constructor(
             thumbnailUrl = thumbnailUrl,
             channel = channel,
             presetKey = preset.key,
-            mediaKind = if (preset.isVideo) MediaKind.VIDEO else MediaKind.AUDIO,
+            mediaKind = when {
+                preset.isImage -> MediaKind.IMAGE
+                preset.isVideo -> MediaKind.VIDEO
+                else -> MediaKind.AUDIO
+            },
             sizeBytes = size.bytes,
             sizeApproximate = size.approximate,
             status = DownloadStatus.QUEUED,
@@ -126,6 +182,8 @@ class DownloadRepository @Inject constructor(
             speedBytesPerSec = 0L,
             etaSeconds = 0L,
             errorMessage = null,
+            playlistIndex = playlistIndex,
+            isPhoto = isPhoto,
             createdAt = now,
             updatedAt = now
         )

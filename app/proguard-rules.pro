@@ -14,6 +14,7 @@
 # --- youtubedl-android (yt-dlp wrapper) ---
 -keep class com.yausername.** { *; }
 -keep class io.github.junkfood02.** { *; }
+-keep class org.apache.commons.compress.** { *; }
 -dontwarn com.yausername.**
 
 # Jackson is used by youtubedl-android for JSON parsing of yt-dlp output.

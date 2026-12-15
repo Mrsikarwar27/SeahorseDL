@@ -1,6 +1,7 @@
 package com.seahorsedl.app.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -113,6 +114,7 @@ class DownloadNotifications @Inject constructor(
             .build()
     }
 
+    @SuppressLint("MissingPermission") // Guarded by canPostNotifications().
     fun updateProgress(task: DownloadTaskEntity, snapshot: ProgressSnapshot?) {
         if (!canPostNotifications()) return
         runCatching {
@@ -120,6 +122,7 @@ class DownloadNotifications @Inject constructor(
         }
     }
 
+    @SuppressLint("MissingPermission") // Guarded by canPostNotifications().
     fun showCompleted(title: String, taskId: String) {
         if (!canPostNotifications()) return
         ensureChannels()

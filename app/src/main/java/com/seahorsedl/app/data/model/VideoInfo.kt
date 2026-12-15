@@ -11,8 +11,31 @@ data class SizeEstimate(
     }
 }
 
+enum class PostType {
+    VIDEO,
+    PHOTO,
+    CAROUSEL,
+    PLAYLIST
+}
+
 /**
- * Metadata for a single public video or reel.
+ * One Instagram carousel slide. Photo slides carry the highest-resolution image
+ * URL; video slides carry a poster thumbnail and are downloaded as video.
+ */
+data class MediaSlide(
+    val index: Int,
+    val id: String,
+    val title: String?,
+    val thumbnailUrl: String?,
+    val imageUrl: String?,
+    val isVideo: Boolean,
+    val durationSeconds: Long?,
+    val width: Int?,
+    val height: Int?
+)
+
+/**
+ * Metadata for a single public video, reel, photo or carousel.
  */
 data class VideoInfo(
     val url: String,
@@ -23,9 +46,14 @@ data class VideoInfo(
     val durationSeconds: Long?,
     val isPlaylist: Boolean,
     val entries: List<PlaylistEntry>,
-    val sizes: Map<QualityPreset, SizeEstimate>
+    val sizes: Map<QualityPreset, SizeEstimate>,
+    val postType: PostType = PostType.VIDEO,
+    val slides: List<MediaSlide> = emptyList()
 ) {
     val itemCount: Int get() = if (isPlaylist) entries.size else 1
+
+    val isPhotoPost: Boolean
+        get() = postType == PostType.PHOTO || postType == PostType.CAROUSEL
 
     companion object {
         fun empty(url: String): VideoInfo = VideoInfo(

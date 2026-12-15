@@ -25,6 +25,9 @@ data class DownloadTaskEntity(
     val speedBytesPerSec: Long = 0L,
     val etaSeconds: Long = 0L,
     val errorMessage: String? = null,
+    val directMediaUrl: String? = null,
+    val playlistIndex: Int? = null,
+    val isPhoto: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long
 )

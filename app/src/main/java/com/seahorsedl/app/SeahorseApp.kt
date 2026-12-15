@@ -48,8 +48,10 @@ class SeahorseApp : Application() {
         val now = System.currentTimeMillis()
         val lastCheck = settings.lastEngineUpdateCheck
         if (lastCheck > 0L && now - lastCheck < AUTO_UPDATE_INTERVAL_MILLIS) return
+        // Never replace the engine while a download process is running.
+        if (engine.isBusy()) return
 
-        runCatching { engine.updateEngine() }
+        runCatching { engine.updateEngine(settings.engineChannel) }
             .onSuccess { version -> Log.i(TAG, "Engine auto-updated to $version") }
             .onFailure { error -> Log.w(TAG, "Automatic engine update check failed", error) }
 

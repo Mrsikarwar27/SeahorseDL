@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DownloadTaskEntity::class, HistoryEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -64,6 +64,20 @@ abstract class SeahorseDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_download_tasks_createdAt` " +
                         "ON `download_tasks` (`createdAt`)"
+                )
+            }
+        }
+
+        /**
+         * Instagram carousel support: direct image URL, carousel slide index and a
+         * photo flag are stored per queued task so the queue survives process death.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `download_tasks` ADD COLUMN `directMediaUrl` TEXT")
+                db.execSQL("ALTER TABLE `download_tasks` ADD COLUMN `playlistIndex` INTEGER")
+                db.execSQL(
+                    "ALTER TABLE `download_tasks` ADD COLUMN `isPhoto` INTEGER NOT NULL DEFAULT 0"
                 )
             }
         }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.seahorsedl.app.data.db.DownloadTaskEntity
 import com.seahorsedl.app.data.db.HistoryEntity
 import com.seahorsedl.app.data.model.DownloadStatus
+import com.seahorsedl.app.data.model.MediaSlide
 import com.seahorsedl.app.data.model.ProgressSnapshot
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.VideoInfo
@@ -25,11 +26,13 @@ import javax.inject.Inject
 
 data class HomeUiState(
     val url: String = "",
+    val pendingUrl: String? = null,
     val urlError: String? = null,
     val isAnalyzing: Boolean = false,
     val sheetInfo: VideoInfo? = null,
     val lastPreset: QualityPreset = QualityPreset.VIDEO_720,
     val errorMessage: String? = null,
+    val canRetry: Boolean = false,
     val navigateToPlaylist: String? = null,
     val downloadStarted: Boolean = false,
     val isLoadingHome: Boolean = true,
@@ -92,7 +95,7 @@ class HomeViewModel @Inject constructor(
      */
     fun onUrlChange(value: String) {
         val validation = UrlValidator.validate(value)
-        _uiState.update { it.copy(url = value, urlError = null) }
+        _uiState.update { it.copy(url = value, urlError = null, canRetry = false) }
 
         autoFetchJob?.cancel()
         val seq = ++requestSeq
@@ -109,16 +112,36 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun onSharedUrl(value: String) {
-        onUrlChange(value)
-    }
+    /**
+     * One entry point for shared links and pasted links. It extracts the first URL
+     * from the text, stores it as pendingUrl, fetches the formats and opens the
+     * download sheet. It never downloads by itself.
+     */
+    fun onLinkReceived(rawText: String?) {
+        val text = rawText?.trim().orEmpty()
+        if (text.isBlank()) return
+        val url = UrlValidator.firstUrl(text) ?: text
+        autoFetchJob?.cancel()
+        requestSeq++
+        _uiState.update {
+            it.copy(
+                url = url,
+                pendingUrl = url,
+                urlError = null,
+                canRetry = false
+            )
+        }
+        when (val validation = UrlValidator.validate(url)) {
+            is UrlValidator.Result.Invalid -> {
+                _uiState.update { it.copy(urlError = validation.message) }
+            }
 
-    /** Paste always fetches immediately, even for a URL that was analysed before. */
-    fun onPaste(value: String) {
-        val firstUrl = UrlValidator.firstUrl(value) ?: value
-        onUrlChange(firstUrl)
-        if (UrlValidator.validate(firstUrl) is UrlValidator.Result.Valid) {
-            analyze()
+            is UrlValidator.Result.Valid -> {
+                lastAutoFetchedUrl = validation.normalizedUrl
+                _uiState.update { it.copy(url = validation.normalizedUrl, pendingUrl = validation.normalizedUrl) }
+                val seq = ++requestSeq
+                fetchAndOpen(validation, isAuto = false, seq = seq)
+            }
         }
     }
 
@@ -183,13 +206,27 @@ class HomeViewModel @Inject constructor(
             sizes = emptyMap()
         )
 
-        // 3. Open sheet immediately
-        _uiState.update {
-            it.copy(
-                isAnalyzing = false,
-                sheetInfo = initialInfo,
-                errorMessage = null
-            )
+        // 3. Open the sheet immediately for YouTube. Instagram needs the full dump
+        // to know whether this is a reel, a photo or a carousel, so it keeps the
+        // button spinner until extraction completes.
+        if (platform == UrlValidator.Platform.INSTAGRAM) {
+            _uiState.update {
+                it.copy(
+                    isAnalyzing = true,
+                    sheetInfo = null,
+                    errorMessage = null,
+                    canRetry = false
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isAnalyzing = false,
+                    sheetInfo = initialInfo,
+                    errorMessage = null,
+                    canRetry = false
+                )
+            }
         }
 
         // 4. Lightweight HTTP fetch for YouTube (oEmbed) to update title & thumbnail without yt-dlp
@@ -242,22 +279,25 @@ class HomeViewModel @Inject constructor(
                                     channel = fullInfo.channel ?: current.channel,
                                     thumbnailUrl = fullInfo.thumbnailUrl ?: current.thumbnailUrl,
                                     durationSeconds = fullInfo.durationSeconds ?: current.durationSeconds,
-                                    sizes = fullInfo.sizes
+                                    sizes = fullInfo.sizes,
+                                    postType = fullInfo.postType,
+                                    slides = fullInfo.slides
                                 )
-                                state.copy(sheetInfo = mergedInfo)
+                                state.copy(sheetInfo = mergedInfo, isAnalyzing = false)
                             } else {
-                                state
+                                state.copy(sheetInfo = fullInfo, isAnalyzing = false)
                             }
                         }
                     }
                 },
                 onFailure = { throwable ->
-                    if (!isAuto && _uiState.value.sheetInfo == null) {
-                        _uiState.update {
-                            it.copy(
-                                errorMessage = ErrorMapper.toUserMessage(throwable.message)
-                            )
-                        }
+                    _uiState.update {
+                        it.copy(
+                            sheetInfo = null,
+                            isAnalyzing = false,
+                            errorMessage = ErrorMapper.toUserMessage(throwable.message),
+                            canRetry = true
+                        )
                     }
                 }
             )
@@ -265,7 +305,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun dismissSheet() {
-        _uiState.update { it.copy(sheetInfo = null) }
+        _uiState.update { it.copy(sheetInfo = null, pendingUrl = null) }
     }
 
     fun download(preset: QualityPreset) {
@@ -277,6 +317,7 @@ class HomeViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             sheetInfo = null,
+                            pendingUrl = null,
                             lastPreset = preset,
                             downloadStarted = true
                         )
@@ -286,7 +327,37 @@ class HomeViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             sheetInfo = null,
-                            errorMessage = ErrorMapper.toUserMessage(throwable.message)
+                            errorMessage = ErrorMapper.toUserMessage(throwable.message),
+                            canRetry = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun downloadSlides(slides: List<MediaSlide>) {
+        val info = _uiState.value.sheetInfo ?: return
+        if (slides.isEmpty()) return
+        viewModelScope.launch {
+            val preset = _uiState.value.lastPreset
+            runCatching { repository.enqueueSlides(info, slides, preset) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            sheetInfo = null,
+                            pendingUrl = null,
+                            downloadStarted = true,
+                            errorMessage = null,
+                            canRetry = false
+                        )
+                    }
+                }
+                .onFailure { throwable ->
+                    _uiState.update {
+                        it.copy(
+                            sheetInfo = null,
+                            errorMessage = ErrorMapper.toUserMessage(throwable.message),
+                            canRetry = true
                         )
                     }
                 }
@@ -294,11 +365,11 @@ class HomeViewModel @Inject constructor(
     }
 
     fun showMessage(message: String) {
-        _uiState.update { it.copy(errorMessage = message) }
+        _uiState.update { it.copy(errorMessage = message, canRetry = false) }
     }
 
     fun consumeError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, canRetry = false) }
     }
 
     fun consumePlaylistNavigation() {
