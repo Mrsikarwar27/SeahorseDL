@@ -1,11 +1,55 @@
-*.iml
-.gradle
-/local.properties
-/.idea
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+# Signing & secrets
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+signing.properties
 local.properties
-app/build
+.env
+.env.*
+google-services.json
+*.secret
+cookies.txt
+*.cookies
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+*.zip
+*.7z
+*.tar
+*.tar.gz
+/build/
+/app/build/
+/app/release/
+/captures/
+.gradle/
+.cxx/
+.externalNativeBuild/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+.kotlin/
+.freebuff/
+
+# Logs / dumps
+*.log
+*.hprof
+*.trace
+
+# Test media (keep app resources under app/src/main/res)
+*.mp4
+*.mkv
+*.webm
+*.mp3
+*.m4a
+!app/src/main/res/**
