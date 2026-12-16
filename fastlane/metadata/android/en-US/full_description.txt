@@ -1,0 +1,13 @@
+SeahorseDL is a free, open-source Android app for downloading public YouTube and Instagram videos, reels, playlists, and photos.
+
+Features:
+- Public content only: no account login, no cookies, and no sign-in required
+- Five quality presets with estimated file sizes before downloading
+- Download queue with up to two concurrent downloads, live progress, speed, and ETA
+- Pause, resume, and cancel support via foreground service and notifications
+- Playlist support with selective item downloads
+- On-device download history with quick open and share actions
+- Custom save folder selection using Android Storage Access Framework
+- Material 3 interface with light, dark, and dynamic color themes
+- Built-in yt-dlp and FFmpeg engine with in-app engine updates
+- Completely free and ad-free, licensed under GPL-3.0
