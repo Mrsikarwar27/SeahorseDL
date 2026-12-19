@@ -69,27 +69,41 @@ object UrlValidator {
 
         if (host == "youtu.be") {
             val id = segments.firstOrNull()
-            if (id.isNullOrBlank()) return Result.Invalid(UNSUPPORTED_MESSAGE)
+            if (!isYoutubeId(id)) return Result.Invalid(UNSUPPORTED_MESSAGE)
             return Result.Valid("https://www.youtube.com/watch?v=$id", Platform.YOUTUBE)
         }
 
-        val videoId = queryParam(uri.rawQuery, "v")
+        // Every video form is canonicalised to a single watch URL so share and paste
+        // always extract and download the same thing. Tracking params are dropped.
+        fun video(id: String?): Result =
+            if (isYoutubeId(id)) {
+                Result.Valid("https://www.youtube.com/watch?v=$id", Platform.YOUTUBE)
+            } else {
+                Result.Invalid(UNSUPPORTED_MESSAGE)
+            }
+
+        val first = segments.firstOrNull()?.lowercase()
         return when {
-            path.startsWith("watch") && !videoId.isNullOrBlank() ->
-                Result.Valid("https://www.youtube.com/watch?v=$videoId", Platform.YOUTUBE)
-
-            segments.firstOrNull() == "shorts" && segments.size >= 2 ->
-                Result.Valid("https://www.youtube.com/shorts/${segments[1]}", Platform.YOUTUBE)
-
-            segments.firstOrNull() == "live" && segments.size >= 2 ->
-                Result.Valid("https://www.youtube.com/watch?v=${segments[1]}", Platform.YOUTUBE)
-
-            segments.firstOrNull() == "playlist" && !queryParam(uri.rawQuery, "list").isNullOrBlank() ->
-                Result.Valid("https://www.youtube.com/playlist?list=${queryParam(uri.rawQuery, "list")}", Platform.YOUTUBE)
+            first == "watch" -> video(queryParam(uri.rawQuery, "v"))
+            first == "shorts" && segments.size >= 2 -> video(segments[1])
+            first == "live" && segments.size >= 2 -> video(segments[1])
+            first == "embed" && segments.size >= 2 -> video(segments[1])
+            first == "v" && segments.size >= 2 -> video(segments[1])
+            first == "playlist" -> {
+                val list = queryParam(uri.rawQuery, "list")
+                if (isYoutubeId(list)) {
+                    Result.Valid("https://www.youtube.com/playlist?list=$list", Platform.YOUTUBE)
+                } else {
+                    Result.Invalid(UNSUPPORTED_MESSAGE)
+                }
+            }
 
             else -> Result.Invalid(UNSUPPORTED_MESSAGE)
         }
     }
+
+    private fun isYoutubeId(id: String?): Boolean =
+        id != null && id.matches(Regex("^[A-Za-z0-9_-]{11}$"))
 
     private fun validateInstagram(uri: URI): Result {
         val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotBlank() }

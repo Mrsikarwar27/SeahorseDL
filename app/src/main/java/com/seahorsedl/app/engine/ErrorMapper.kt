@@ -6,9 +6,11 @@ package com.seahorsedl.app.engine
  */
 enum class FailureKind {
     PRIVATE,
+    UNAVAILABLE,
     RATE_LIMIT,
     FORBIDDEN,
     EXTRACTION,
+    INVALID_OUTPUT,
     THROTTLED,
     NETWORK,
     STORAGE,
@@ -32,6 +34,8 @@ object ErrorMapper {
     const val FORBIDDEN = "The download link was rejected. Please try again."
     const val EXTRACTION = "The app couldn't read this link. Try again, or update the engine in Settings."
     const val THROTTLED = "The connection was throttled. Please try again."
+    const val UNAVAILABLE = "This video isn't available. It may have been removed or blocked in your region."
+    const val INVALID_OUTPUT = "The downloaded file wasn't a usable video. Please try again."
 
     fun classify(rawError: String?, isInstagram: Boolean = false): ClassifiedFailure {
         val message = rawError?.lowercase().orEmpty()
@@ -46,15 +50,18 @@ object ErrorMapper {
                 message.contains("disk full") ->
                 failure(FailureKind.STORAGE, NO_STORAGE, false)
 
-            // Rate limit / anonymous access limits have to be checked before the
-            // generic "login required" branch: Instagram reports both for 429s.
+            // Rate limit / anonymous access limits and bot checks come before the
+            // private branch: they are temporary and retryable, not private content.
             message.contains("429") ||
                 message.contains("too many requests") ||
                 message.contains("rate-limit") ||
                 message.contains("rate limit") ||
                 message.contains("checkpoint") ||
                 message.contains("exceeded the rate-limit") ||
-                message.contains("request was redirected to the login page") ->
+                message.contains("request was redirected to the login page") ||
+                message.contains("not a bot") ||
+                message.contains("confirm you") ||
+                message.contains("confirm your age") ->
                 failure(
                     FailureKind.RATE_LIMIT,
                     if (isInstagram) {
@@ -72,7 +79,9 @@ object ErrorMapper {
                 message.contains("there is no video in this post") ||
                 message.contains("nsig") ||
                 message.contains("signature extraction failed") ||
-                message.contains("unable to download webpage") ->
+                message.contains("unable to download webpage") ||
+                message.contains("js runtime") ||
+                message.contains("challenge") ->
                 failure(FailureKind.EXTRACTION, EXTRACTION, true)
 
             message.contains("throttl") ->
@@ -82,22 +91,29 @@ object ErrorMapper {
                 message.contains("forbidden") ->
                 failure(FailureKind.FORBIDDEN, FORBIDDEN, true)
 
+            // Only genuinely private or login-walled content may use this message.
+            // Generic "unavailable"/"not found"/"private" substrings are deliberately
+            // not matched here: public videos can contain those words in an error.
             message.contains("private video") ||
+                message.contains("this video is private") ||
+                message.contains("this post is private") ||
+                message.contains("account is private") ||
                 message.contains("login required") ||
                 message.contains("log in") ||
                 message.contains("sign in") ||
                 message.contains("sign-in") ||
-                message.contains("cookies") ||
                 message.contains("members-only") ||
-                message.contains("this video is private") ||
-                message.contains("private") ||
-                message.contains("requested content is not available") ||
-                message.contains("not available") ||
-                message.contains("unavailable") ||
-                message.contains("does not exist") ||
-                message.contains("not found") ||
-                message.contains("not available in your country") ->
+                message.contains("members only") ||
+                message.contains("join this channel") ->
                 failure(FailureKind.PRIVATE, NOT_PUBLIC, false)
+
+            message.contains("this video is unavailable") ||
+                message.contains("video unavailable") ||
+                message.contains("requested content is not available") ||
+                message.contains("not available in your country") ||
+                message.contains("does not exist") ||
+                message.contains("not found") ->
+                failure(FailureKind.UNAVAILABLE, UNAVAILABLE, false)
 
             message.contains("unsupported url") ||
                 message.contains("is not a valid url") ->

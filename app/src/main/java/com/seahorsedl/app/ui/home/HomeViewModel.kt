@@ -6,12 +6,17 @@ import com.seahorsedl.app.data.db.DownloadTaskEntity
 import com.seahorsedl.app.data.db.HistoryEntity
 import com.seahorsedl.app.data.model.DownloadStatus
 import com.seahorsedl.app.data.model.MediaSlide
-import com.seahorsedl.app.data.model.ProgressSnapshot
+import com.seahorsedl.app.data.model.DownloadProgress
+import com.seahorsedl.app.data.model.PostType
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.VideoInfo
 import com.seahorsedl.app.data.repository.DownloadRepository
 import com.seahorsedl.app.data.repository.HistoryRepository
 import com.seahorsedl.app.engine.ErrorMapper
+import com.seahorsedl.app.engine.LightweightMetadataFetcher
+import com.seahorsedl.app.engine.SeahorseTrace
+import com.seahorsedl.app.engine.SheetPreview
+import com.seahorsedl.app.engine.SheetUiState
 import com.seahorsedl.app.engine.UrlValidator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -37,8 +42,9 @@ data class HomeUiState(
     val downloadStarted: Boolean = false,
     val isLoadingHome: Boolean = true,
     val activeTasks: List<DownloadTaskEntity> = emptyList(),
-    val progress: Map<String, ProgressSnapshot> = emptyMap(),
-    val recent: List<HistoryEntity> = emptyList()
+    val progress: Map<String, DownloadProgress> = emptyMap(),
+    val recent: List<HistoryEntity> = emptyList(),
+    val sheetState: SheetUiState? = null
 )
 
 @HiltViewModel
@@ -53,6 +59,7 @@ class HomeViewModel @Inject constructor(
     private var autoFetchJob: Job? = null
     private var lastAutoFetchedUrl: String? = null
     private var requestSeq = 0
+    private var startingDownload = false
 
     init {
         viewModelScope.launch {
@@ -89,23 +96,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /**
-     * A valid link is fetched automatically: prefetch starts as soon as the URL looks
-     * valid, then the prepared metadata opens the download sheet with no extra tap.
-     */
+    /** A typed or pasted URL opens the fixed quality sheet after a short debounce. */
     fun onUrlChange(value: String) {
         val validation = UrlValidator.validate(value)
         _uiState.update { it.copy(url = value, urlError = null, canRetry = false) }
 
         autoFetchJob?.cancel()
-        val seq = ++requestSeq
         if (validation is UrlValidator.Result.Valid) {
             if (validation.normalizedUrl != lastAutoFetchedUrl) {
-                autoFetchJob = viewModelScope.launch {
-                    delay(AUTO_FETCH_DEBOUNCE_MILLIS)
-                    if (seq != requestSeq) return@launch
-                    fetchAndOpen(validation, isAuto = true, seq = seq)
-                }
+                val seq = ++requestSeq
+                openForValidation(validation, seq)
             }
         } else {
             _uiState.update { it.copy(isAnalyzing = false) }
@@ -113,16 +113,17 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * One entry point for shared links and pasted links. It extracts the first URL
-     * from the text, stores it as pendingUrl, fetches the formats and opens the
-     * download sheet. It never downloads by itself.
+     * One entry point for shared links and pasted links. It opens the quality sheet
+     * at once and never starts a download by itself.
      */
     fun onLinkReceived(rawText: String?) {
         val text = rawText?.trim().orEmpty()
         if (text.isBlank()) return
         val url = UrlValidator.firstUrl(text) ?: text
+        SeahorseTrace.reset()
+        SeahorseTrace.mark("url_detected")
         autoFetchJob?.cancel()
-        requestSeq++
+        val seq = ++requestSeq
         _uiState.update {
             it.copy(
                 url = url,
@@ -137,15 +138,15 @@ class HomeViewModel @Inject constructor(
             }
 
             is UrlValidator.Result.Valid -> {
-                lastAutoFetchedUrl = validation.normalizedUrl
-                _uiState.update { it.copy(url = validation.normalizedUrl, pendingUrl = validation.normalizedUrl) }
-                val seq = ++requestSeq
-                fetchAndOpen(validation, isAuto = false, seq = seq)
+                _uiState.update {
+                    it.copy(url = validation.normalizedUrl, pendingUrl = validation.normalizedUrl)
+                }
+                openForValidation(validation, seq)
             }
         }
     }
 
-    /** Manual action for the Download button / keyboard Go. Always re-opens the sheet. */
+    /** Manual action for the Download button / keyboard Go. */
     fun analyze() {
         when (val validation = UrlValidator.validate(_uiState.value.url)) {
             is UrlValidator.Result.Invalid -> {
@@ -155,94 +156,77 @@ class HomeViewModel @Inject constructor(
             is UrlValidator.Result.Valid -> {
                 autoFetchJob?.cancel()
                 val seq = ++requestSeq
-                lastAutoFetchedUrl = validation.normalizedUrl
                 _uiState.update { it.copy(url = validation.normalizedUrl) }
-                fetchAndOpen(validation, isAuto = false, seq = seq)
+                openForValidation(validation, seq)
             }
         }
     }
 
-    private fun fetchAndOpen(
-        validation: UrlValidator.Result.Valid,
-        isAuto: Boolean,
+    private fun openForValidation(validation: UrlValidator.Result.Valid, seq: Int) {
+        val url = validation.normalizedUrl
+        if (seq != requestSeq) return
+        lastAutoFetchedUrl = url
+        if (validation.platform == UrlValidator.Platform.YOUTUBE) {
+            // Extraction starts in the background immediately; the sheet does not wait.
+            runCatching { repository.prefetchNative(url) }
+        }
+        if (validation.platform == UrlValidator.Platform.INSTAGRAM && isInstagramPostUrl(url)) {
+            // Instagram photo and carousel posts keep the existing slide grid flow.
+            extractPhotoThenOpen(url, seq)
+        } else {
+            openQualitySheet(url, validation.platform, seq)
+        }
+    }
+
+    /** Opens the sheet at once with no yt-dlp extraction before it appears. */
+    private fun openQualitySheet(
+        url: String,
+        platform: UrlValidator.Platform,
         seq: Int
     ) {
-        val url = validation.normalizedUrl
-        lastAutoFetchedUrl = url
-        if (seq != requestSeq) return
-
-        // 1. Check if we already have fully cached VideoInfo (with sizes)
-        val cached = repository.getCachedInfo(url)
-        if (cached != null && !cached.isPlaylist) {
-            _uiState.update {
-                it.copy(
-                    isAnalyzing = false,
-                    sheetInfo = cached,
-                    errorMessage = null
-                )
-            }
-            return
-        }
-
-        // 2. Build initial lightweight VideoInfo for instant sheet presentation (< 300ms)
-        val platform = validation.platform
-        val initialTitle = when (platform) {
-            UrlValidator.Platform.YOUTUBE -> "YouTube Video"
-            UrlValidator.Platform.INSTAGRAM -> "Instagram Reel"
-        }
-        val initialThumb = if (platform == UrlValidator.Platform.YOUTUBE) {
-            com.seahorsedl.app.engine.LightweightMetadataFetcher.extractYouTubeThumbnail(url)
-        } else null
-
-        val initialInfo = VideoInfo(
+        val cached = runCatching { repository.getCachedInfo(url) }.getOrNull()
+        val host = hostOf(url)
+        val initialTitle = cached?.title?.takeIf { it.isNotBlank() }
+            ?: host.ifBlank { "Video" }
+        val initialThumb = cached?.thumbnailUrl
+            ?: if (platform == UrlValidator.Platform.YOUTUBE) {
+                LightweightMetadataFetcher.extractYouTubeThumbnail(url)
+            } else null
+        val preview = SheetPreview(
             url = url,
-            id = com.seahorsedl.app.engine.LightweightMetadataFetcher.extractYouTubeId(url) ?: "",
             title = initialTitle,
-            channel = null,
             thumbnailUrl = initialThumb,
-            durationSeconds = null,
-            isPlaylist = false,
-            entries = emptyList(),
-            sizes = emptyMap()
+            channel = cached?.channel,
+            durationSeconds = cached?.durationSeconds,
+            host = host
         )
-
-        // 3. Open the sheet immediately for YouTube. Instagram needs the full dump
-        // to know whether this is a reel, a photo or a carousel, so it keeps the
-        // button spinner until extraction completes.
-        if (platform == UrlValidator.Platform.INSTAGRAM) {
-            _uiState.update {
-                it.copy(
-                    isAnalyzing = true,
-                    sheetInfo = null,
-                    errorMessage = null,
-                    canRetry = false
-                )
-            }
-        } else {
-            _uiState.update {
-                it.copy(
-                    isAnalyzing = false,
-                    sheetInfo = initialInfo,
-                    errorMessage = null,
-                    canRetry = false
-                )
-            }
+        _uiState.update {
+            it.copy(
+                isAnalyzing = false,
+                sheetInfo = null,
+                sheetState = SheetUiState(url, preview),
+                errorMessage = null,
+                canRetry = false
+            )
         }
 
-        // 4. Lightweight HTTP fetch for YouTube (oEmbed) to update title & thumbnail without yt-dlp
-        if (platform == UrlValidator.Platform.YOUTUBE) {
+        // Fast title from oEmbed. It never blocks the sheet.
+        if (platform == UrlValidator.Platform.YOUTUBE && cached?.title.isNullOrBlank()) {
             viewModelScope.launch {
-                val oembed = com.seahorsedl.app.engine.LightweightMetadataFetcher.fetchYouTubeOEmbed(url)
+                val oembed = LightweightMetadataFetcher.fetchYouTubeOEmbed(url)
                 if (seq == requestSeq && oembed != null) {
                     _uiState.update { state ->
-                        val current = state.sheetInfo
-                        if (current != null && current.url == url) {
-                            val updated = current.copy(
-                                title = oembed.title.ifBlank { current.title },
-                                channel = oembed.authorName ?: current.channel,
-                                thumbnailUrl = oembed.thumbnailUrl ?: current.thumbnailUrl
+                        val sheet = state.sheetState
+                        if (sheet != null && sheet.url == url) {
+                            state.copy(
+                                sheetState = sheet.copy(
+                                    preview = sheet.preview.copy(
+                                        title = oembed.title.ifBlank { sheet.preview.title },
+                                        channel = oembed.authorName ?: sheet.preview.channel,
+                                        thumbnailUrl = sheet.preview.thumbnailUrl ?: oembed.thumbnailUrl
+                                    )
+                                )
                             )
-                            state.copy(sheetInfo = updated)
                         } else {
                             state
                         }
@@ -250,54 +234,65 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+    }
 
-        // 5. Background yt-dlp fetch for full sizes and playlist detection
+    /** Photo/carousel posts need their slide list before the photo grid can open. */
+    private fun extractPhotoThenOpen(url: String, seq: Int) {
+        _uiState.update {
+            it.copy(
+                isAnalyzing = true,
+                sheetInfo = null,
+                sheetState = null,
+                errorMessage = null,
+                canRetry = false
+            )
+        }
         viewModelScope.launch {
             val result = repository.fetchInfo(url)
             if (seq != requestSeq) return@launch
             result.fold(
-                onSuccess = { fullInfo ->
-                    if (fullInfo.isPlaylist) {
-                        _uiState.update {
+                onSuccess = { info ->
+                    when {
+                        info.isPhotoPost -> _uiState.update {
                             it.copy(
+                                isAnalyzing = false,
+                                sheetInfo = info,
+                                sheetState = null
+                            )
+                        }
+
+                        info.isPlaylist -> _uiState.update {
+                            it.copy(
+                                isAnalyzing = false,
                                 sheetInfo = null,
+                                sheetState = null,
                                 navigateToPlaylist = url
                             )
                         }
-                    } else {
-                        _uiState.update { state ->
-                            val current = state.sheetInfo
-                            if (current != null && current.url == url) {
-                                val mergedTitle = if (fullInfo.title.isNotBlank() &&
-                                    fullInfo.title != "YouTube Video" &&
-                                    fullInfo.title != "Instagram Reel"
-                                ) fullInfo.title else current.title
 
-                                val mergedInfo = current.copy(
-                                    id = fullInfo.id.ifBlank { current.id },
-                                    title = mergedTitle,
-                                    channel = fullInfo.channel ?: current.channel,
-                                    thumbnailUrl = fullInfo.thumbnailUrl ?: current.thumbnailUrl,
-                                    durationSeconds = fullInfo.durationSeconds ?: current.durationSeconds,
-                                    sizes = fullInfo.sizes,
-                                    postType = fullInfo.postType,
-                                    slides = fullInfo.slides
+                        else -> {
+                            val preview = SheetPreview(
+                                url = url,
+                                title = info.title.ifBlank { hostOf(url) },
+                                thumbnailUrl = info.thumbnailUrl,
+                                channel = info.channel,
+                                durationSeconds = info.durationSeconds,
+                                host = hostOf(url)
+                            )
+                            _uiState.update {
+                                it.copy(
+                                    isAnalyzing = false,
+                                    sheetInfo = null,
+                                    sheetState = SheetUiState(url, preview)
                                 )
-                                state.copy(sheetInfo = mergedInfo, isAnalyzing = false)
-                            } else {
-                                state.copy(sheetInfo = fullInfo, isAnalyzing = false)
                             }
                         }
                     }
                 },
-                onFailure = { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            sheetInfo = null,
-                            isAnalyzing = false,
-                            errorMessage = ErrorMapper.toUserMessage(throwable.message),
-                            canRetry = true
-                        )
+                onFailure = {
+                    // Let the user start the download and see the error on the card.
+                    if (seq == requestSeq) {
+                        openQualitySheet(url, UrlValidator.Platform.INSTAGRAM, seq)
                     }
                 }
             )
@@ -305,18 +300,51 @@ class HomeViewModel @Inject constructor(
     }
 
     fun dismissSheet() {
-        _uiState.update { it.copy(sheetInfo = null, pendingUrl = null) }
+        autoFetchJob?.cancel()
+        requestSeq++
+        _uiState.update {
+            it.copy(
+                sheetInfo = null,
+                sheetState = null,
+                pendingUrl = null,
+                isAnalyzing = false
+            )
+        }
     }
 
-    fun download(preset: QualityPreset) {
-        val info = _uiState.value.sheetInfo ?: return
+    /** The user picked a quality. Extraction and download run in the download job. */
+    fun downloadFromSheet(preset: QualityPreset) {
+        val sheet = _uiState.value.sheetState ?: return
+        val preview = sheet.preview
+        val info = VideoInfo(
+            url = sheet.url,
+            id = LightweightMetadataFetcher.extractYouTubeId(sheet.url) ?: "",
+            title = preview.title.ifBlank { preview.host.ifBlank { "Video" } },
+            channel = preview.channel,
+            thumbnailUrl = preview.thumbnailUrl,
+            durationSeconds = preview.durationSeconds,
+            isPlaylist = false,
+            entries = emptyList(),
+            sizes = emptyMap(),
+            availableHeights = emptySet(),
+            postType = PostType.VIDEO
+        )
+        startDownload(info, preset)
+    }
+
+    private fun startDownload(info: VideoInfo, preset: QualityPreset) {
+        if (startingDownload) return
+        startingDownload = true
+        SeahorseTrace.mark("download_tapped", preset.key)
         viewModelScope.launch {
             runCatching { repository.enqueueSingle(info, preset) }
                 .onSuccess {
                     runCatching { repository.setLastPreset(preset) }
+                    startingDownload = false
                     _uiState.update {
                         it.copy(
                             sheetInfo = null,
+                            sheetState = null,
                             pendingUrl = null,
                             lastPreset = preset,
                             downloadStarted = true
@@ -324,9 +352,11 @@ class HomeViewModel @Inject constructor(
                     }
                 }
                 .onFailure { throwable ->
+                    startingDownload = false
                     _uiState.update {
                         it.copy(
                             sheetInfo = null,
+                            sheetState = null,
                             errorMessage = ErrorMapper.toUserMessage(throwable.message),
                             canRetry = true
                         )
@@ -334,6 +364,13 @@ class HomeViewModel @Inject constructor(
                 }
         }
     }
+
+    private fun hostOf(url: String): String = runCatching {
+        java.net.URI(url).host?.removePrefix("www.") ?: ""
+    }.getOrDefault("")
+
+    private fun isInstagramPostUrl(url: String): Boolean =
+        Regex("""(?:instagram\.com|instagr\.am)/(?:p|tv)/""").containsMatchIn(url)
 
     fun downloadSlides(slides: List<MediaSlide>) {
         val info = _uiState.value.sheetInfo ?: return
@@ -345,6 +382,7 @@ class HomeViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             sheetInfo = null,
+                            sheetState = null,
                             pendingUrl = null,
                             downloadStarted = true,
                             errorMessage = null,

@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.seahorsedl.app.data.db.DownloadTaskEntity
 import com.seahorsedl.app.data.model.DownloadStatus
-import com.seahorsedl.app.data.model.ProgressSnapshot
+import com.seahorsedl.app.data.model.DownloadProgress
 import com.seahorsedl.app.data.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,7 +15,7 @@ import javax.inject.Inject
 
 data class TaskUiItem(
     val task: DownloadTaskEntity,
-    val snapshot: ProgressSnapshot?
+    val snapshot: DownloadProgress?
 )
 
 data class TasksUiState(

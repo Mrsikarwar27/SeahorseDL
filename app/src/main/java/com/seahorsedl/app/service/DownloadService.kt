@@ -10,6 +10,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.ServiceCompat
 import com.seahorsedl.app.data.db.DownloadTaskDao
 import com.seahorsedl.app.data.model.DownloadStatus
+import com.seahorsedl.app.data.repository.DownloadProgressRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,9 @@ class DownloadService : Service() {
     @Inject
     lateinit var taskDao: DownloadTaskDao
 
+    @Inject
+    lateinit var progressRepository: DownloadProgressRepository
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var sawActiveTask = false
@@ -48,7 +52,7 @@ class DownloadService : Service() {
         startForegroundInternal(notifications.buildPreparing())
 
         scope.launch {
-            combine(taskDao.observeAll(), manager.progress) { tasks, progress ->
+            combine(taskDao.observeAll(), progressRepository.progress) { tasks, progress ->
                 val active = tasks.filter { it.status == DownloadStatus.DOWNLOADING }
                 active to progress
             }.collect { (active, progress) ->
@@ -102,7 +106,7 @@ class DownloadService : Service() {
     }
 
     private fun handleTimeout() {
-        manager.progress.value.keys.forEach { manager.pause(it) }
+        progressRepository.progress.value.keys.forEach { manager.pause(it) }
         stopSafely()
     }
 

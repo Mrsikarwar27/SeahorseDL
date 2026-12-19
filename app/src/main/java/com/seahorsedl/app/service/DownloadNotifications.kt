@@ -16,10 +16,9 @@ import androidx.core.content.ContextCompat
 import com.seahorsedl.app.MainActivity
 import com.seahorsedl.app.R
 import com.seahorsedl.app.data.db.DownloadTaskEntity
-import com.seahorsedl.app.data.model.ProgressSnapshot
+import com.seahorsedl.app.data.model.DownloadProgress
 import com.seahorsedl.app.data.model.QualityPreset
-import com.seahorsedl.app.data.model.formatEta
-import com.seahorsedl.app.data.model.formatSpeed
+import com.seahorsedl.app.data.model.progressSummary
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -70,6 +69,7 @@ class DownloadNotifications @Inject constructor(
         .setSmallIcon(R.drawable.ic_stat_download)
         .setContentTitle("Preparing download")
         .setContentText("SeahorseDL is getting things ready…")
+        .setProgress(0, 0, true)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)
@@ -77,21 +77,22 @@ class DownloadNotifications @Inject constructor(
         .setContentIntent(openAppIntent())
         .build()
 
-    fun buildProgress(task: DownloadTaskEntity, snapshot: ProgressSnapshot?): Notification {
-        val percent = ((snapshot?.progress ?: 0f) * 100f).toInt().coerceIn(0, 100)
+    fun buildProgress(task: DownloadTaskEntity, progress: DownloadProgress?): Notification {
+        val state = progress ?: DownloadProgress(
+            totalBytes = if (task.isPhoto) null else task.sizeBytes,
+            totalApproximate = !task.isPhoto && task.sizeApproximate
+        )
+        val percent = (state.percent * 100f).toInt().coerceIn(0, 100)
         val preset = QualityPreset.fromKey(task.presetKey)
-        val details = buildList {
-            add("$percent%")
-            if (snapshot != null && snapshot.speedBytesPerSec > 0L) add(formatSpeed(snapshot.speedBytesPerSec))
-            if (snapshot != null && snapshot.etaSeconds > 0L) add("ETA ${formatEta(snapshot.etaSeconds)}")
-        }.joinToString(" · ")
+        val details = progressSummary(state)
 
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(task.title)
             .setContentText("$details · ${preset.title}")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$details · ${preset.title}"))
             .setSubText("SeahorseDL")
-            .setProgress(100, percent, snapshot == null)
+            .setProgress(100, percent, state.indeterminate)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -115,21 +116,22 @@ class DownloadNotifications @Inject constructor(
     }
 
     @SuppressLint("MissingPermission") // Guarded by canPostNotifications().
-    fun updateProgress(task: DownloadTaskEntity, snapshot: ProgressSnapshot?) {
+    fun updateProgress(task: DownloadTaskEntity, progress: DownloadProgress?) {
         if (!canPostNotifications()) return
         runCatching {
-            notificationManager.notify(DownloadService.NOTIFICATION_ID, buildProgress(task, snapshot))
+            notificationManager.notify(DownloadService.NOTIFICATION_ID, buildProgress(task, progress))
         }
     }
 
     @SuppressLint("MissingPermission") // Guarded by canPostNotifications().
-    fun showCompleted(title: String, taskId: String) {
+    fun showCompleted(title: String, taskId: String, qualityLabel: String? = null) {
         if (!canPostNotifications()) return
         ensureChannels()
+        val text = if (qualityLabel.isNullOrBlank()) title else "$title · $qualityLabel"
         val notification = NotificationCompat.Builder(context, CHANNEL_COMPLETE)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle("Download complete")
-            .setContentText(title)
+            .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent())
             .setCategory(NotificationCompat.CATEGORY_STATUS)

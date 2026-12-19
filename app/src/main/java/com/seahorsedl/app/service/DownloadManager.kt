@@ -13,8 +13,8 @@ import com.seahorsedl.app.data.db.HistoryDao
 import com.seahorsedl.app.data.db.HistoryEntity
 import com.seahorsedl.app.data.model.DownloadStatus
 import com.seahorsedl.app.data.model.MediaKind
-import com.seahorsedl.app.data.model.ProgressSnapshot
 import com.seahorsedl.app.data.model.QualityPreset
+import com.seahorsedl.app.data.repository.DownloadProgressRepository
 import com.seahorsedl.app.di.ApplicationScope
 import com.seahorsedl.app.di.IoDispatcher
 import com.seahorsedl.app.engine.DownloadOutcome
@@ -56,6 +56,7 @@ class DownloadManager @Inject constructor(
     private val historyDao: HistoryDao,
     private val fileExporter: FileExporter,
     private val notifications: DownloadNotifications,
+    private val progressRepository: DownloadProgressRepository,
     private val settingsRepository: SettingsRepository,
     @ApplicationScope private val scope: CoroutineScope,
     @IoDispatcher private val io: CoroutineDispatcher
@@ -68,9 +69,6 @@ class DownloadManager @Inject constructor(
     private val cooldownUntil = ConcurrentHashMap<UrlValidator.Platform, Long>()
     private val rateLimitCounts = ConcurrentHashMap<UrlValidator.Platform, Int>()
     private val autoRetried = ConcurrentHashMap<String, Boolean>()
-
-    private val _progress = MutableStateFlow<Map<String, ProgressSnapshot>>(emptyMap())
-    val progress: StateFlow<Map<String, ProgressSnapshot>> = _progress.asStateFlow()
 
     init {
         scope.launch {
@@ -92,19 +90,19 @@ class DownloadManager @Inject constructor(
 
     fun pause(taskId: String) {
         scope.launch {
-            val snapshot = _progress.value[taskId]
+            val progress = progressRepository.get(taskId)
             val task = taskDao.getById(taskId) ?: return@launch
             if (task.status != DownloadStatus.DOWNLOADING && task.status != DownloadStatus.QUEUED) return@launch
             taskDao.updateProgress(
                 id = taskId,
                 status = DownloadStatus.PAUSED,
-                progress = snapshot?.progress ?: task.progress,
+                progress = progress?.percent ?: task.progress,
                 speed = 0L,
                 eta = 0L,
                 updatedAt = System.currentTimeMillis()
             )
             engine.cancel(taskId)
-            _progress.update { it - taskId }
+            progressRepository.remove(taskId)
         }
     }
 
@@ -121,7 +119,7 @@ class DownloadManager @Inject constructor(
         scope.launch {
             taskDao.deleteById(taskId)
             engine.cancel(taskId)
-            _progress.update { it - taskId }
+            progressRepository.remove(taskId)
             fileExporter.clearTemp(taskId)
         }
     }
@@ -184,6 +182,7 @@ class DownloadManager @Inject constructor(
 
     private suspend fun runTask(task: DownloadTaskEntity, platform: UrlValidator.Platform?) {
         val startedAt = SystemClock.elapsedRealtime()
+        com.seahorsedl.app.engine.SeahorseTrace.mark("download_started", task.presetKey)
         try {
             // Free-space pre-check: file size x 1.2, never start a doomed download.
             val size = task.sizeBytes
@@ -193,7 +192,11 @@ class DownloadManager @Inject constructor(
             }
 
             taskDao.updateStatus(task.id, DownloadStatus.DOWNLOADING, null, System.currentTimeMillis())
-            _progress.update { it + (task.id to ProgressSnapshot.queued(task.sizeBytes)) }
+            progressRepository.start(
+                taskId = task.id,
+                totalBytes = if (task.isPhoto) null else task.sizeBytes,
+                totalApproximate = !task.isPhoto && task.sizeApproximate
+            )
             ensureService()
 
             val preset = if (task.isPhoto) QualityPreset.PHOTO else QualityPreset.fromKey(task.presetKey)
@@ -209,10 +212,6 @@ class DownloadManager @Inject constructor(
                 return
             }
 
-            var lastTick = 0L
-            var lastBytes = 0L
-            var smoothedSpeed = 0.0
-
             var outcome = engine.download(
                 taskId = task.id,
                 url = task.url,
@@ -220,25 +219,9 @@ class DownloadManager @Inject constructor(
                 playlistIndex = task.playlistIndex,
                 directImageUrl = directImageUrl,
                 fileStem = fileStem
-            ) { fraction, etaSeconds ->
-                val now = SystemClock.elapsedRealtime()
-                val downloaded = totalBytes?.let { (fraction * it).toLong() }
-                if (lastTick > 0L && downloaded != null) {
-                    val deltaTime = (now - lastTick).coerceAtLeast(1L)
-                    val deltaBytes = (downloaded - lastBytes).coerceAtLeast(0L)
-                    val instant = deltaBytes * 1000.0 / deltaTime
-                    smoothedSpeed = if (smoothedSpeed <= 0.0) instant else (smoothedSpeed * 0.7 + instant * 0.3)
-                }
-                lastTick = now
-                lastBytes = downloaded ?: 0L
-                _progress.update {
-                    it + (task.id to ProgressSnapshot(
-                        progress = fraction,
-                        downloadedBytes = downloaded,
-                        totalBytes = totalBytes,
-                        speedBytesPerSec = smoothedSpeed.toLong(),
-                        etaSeconds = etaSeconds
-                    ))
+            ) { fraction, etaSeconds, rawLine ->
+                if (!task.isPhoto) {
+                    progressRepository.onProgress(task.id, fraction, etaSeconds, rawLine)
                 }
             }
 
@@ -255,15 +238,9 @@ class DownloadManager @Inject constructor(
                         playlistIndex = task.playlistIndex,
                         directImageUrl = refreshed,
                         fileStem = fileStem
-                    ) { fraction, etaSeconds ->
-                        _progress.update {
-                            it + (task.id to ProgressSnapshot(
-                                progress = fraction,
-                                downloadedBytes = totalBytes?.let { total -> (fraction * total).toLong() },
-                                totalBytes = totalBytes,
-                                speedBytesPerSec = 0L,
-                                etaSeconds = etaSeconds
-                            ))
+                    ) { fraction, etaSeconds, rawLine ->
+                        if (!task.isPhoto) {
+                            progressRepository.onProgress(task.id, fraction, etaSeconds, rawLine)
                         }
                     }
                 }
@@ -271,6 +248,7 @@ class DownloadManager @Inject constructor(
 
             when (outcome) {
                 is DownloadOutcome.Success -> {
+                    progressRepository.markDone(task.id)
                     complete(task, outcome, preset)
                     if (SystemClock.elapsedRealtime() - startedAt >= LONG_DOWNLOAD_MILLIS) {
                         maybeAskBatteryOptimization()
@@ -293,7 +271,7 @@ class DownloadManager @Inject constructor(
             markFailed(task.id, ErrorMapper.toUserMessage(t.message))
         } finally {
             running.remove(task.id)
-            _progress.update { it - task.id }
+            progressRepository.remove(task.id)
             pump()
         }
     }
@@ -303,6 +281,7 @@ class DownloadManager @Inject constructor(
         failure: DownloadOutcome.Failure,
         platform: UrlValidator.Platform?
     ) {
+        Log.e(TAG, "Download failed (${failure.kind}): ${failure.rawError?.take(8000)}")
         val classified = ErrorMapper.classify(
             failure.rawError,
             isInstagram = platform == UrlValidator.Platform.INSTAGRAM
@@ -354,9 +333,11 @@ class DownloadManager @Inject constructor(
             }
 
             FailureKind.PRIVATE -> markFailed(task.id, ErrorMapper.NOT_PUBLIC)
+            FailureKind.UNAVAILABLE -> markFailed(task.id, ErrorMapper.UNAVAILABLE)
             FailureKind.STORAGE -> markFailed(task.id, ErrorMapper.NO_STORAGE)
             FailureKind.THROTTLED -> markFailed(task.id, ErrorMapper.THROTTLED)
             FailureKind.EXTRACTION -> markFailed(task.id, ErrorMapper.EXTRACTION)
+            FailureKind.INVALID_OUTPUT -> markFailed(task.id, ErrorMapper.INVALID_OUTPUT)
             FailureKind.FORBIDDEN -> markFailed(task.id, ErrorMapper.FORBIDDEN)
             FailureKind.NETWORK -> markFailed(task.id, ErrorMapper.NETWORK)
             FailureKind.UNKNOWN -> markFailed(task.id, classified.message)
@@ -371,6 +352,16 @@ class DownloadManager @Inject constructor(
         // Cancelled while the final merge was running: do not resurrect the task.
         val current = taskDao.getById(task.id) ?: return
 
+        // Show the quality that was actually downloaded, not the one requested. A
+        // 4K request that fell back to 1080p is recorded and shown as 1080p.
+        val actualPreset = if (preset.isVideo) {
+            QualityPreset.forHeight(outcome.height) ?: preset
+        } else {
+            preset
+        }
+        val qualityLabel = outcome.qualityLabel
+            ?: if (actualPreset.isVideo) actualPreset.shortLabel else null
+
         val exported = fileExporter.export(
             tempFile = outcome.file,
             preset = preset,
@@ -384,7 +375,7 @@ class DownloadManager @Inject constructor(
                 title = current.title,
                 thumbnailUrl = current.thumbnailUrl,
                 channel = current.channel,
-                presetKey = current.presetKey,
+                presetKey = actualPreset.key,
                 mediaKind = if (preset.isImage) MediaKind.IMAGE else if (preset.isVideo) {
                     MediaKind.VIDEO
                 } else {
@@ -406,7 +397,7 @@ class DownloadManager @Inject constructor(
         if (exportedPath == null || !exportedPath.startsWith(tempPath)) {
             fileExporter.clearTemp(current.id)
         }
-        notifications.showCompleted(current.title, current.id)
+        notifications.showCompleted(current.title, current.id, qualityLabel)
     }
 
     private suspend fun markFailed(taskId: String, message: String) {
@@ -416,7 +407,7 @@ class DownloadManager @Inject constructor(
         taskDao.updateProgress(
             id = taskId,
             status = DownloadStatus.FAILED,
-            progress = _progress.value[taskId]?.progress ?: current.progress,
+            progress = progressRepository.get(taskId)?.percent ?: current.progress,
             speed = 0L,
             eta = 0L,
             updatedAt = System.currentTimeMillis()

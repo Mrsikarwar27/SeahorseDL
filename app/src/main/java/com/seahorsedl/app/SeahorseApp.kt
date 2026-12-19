@@ -35,7 +35,9 @@ class SeahorseApp : Application() {
         applicationScope.launch {
             runCatching { EngineBootstrap.awaitReadyBlocking() }
                 .onFailure { Log.w(TAG, "Engine not ready for the automatic update check", it) }
-                .onSuccess { maybeAutoUpdateEngine() }
+                .onSuccess {
+                    maybeAutoUpdateEngine()
+                }
         }
     }
 

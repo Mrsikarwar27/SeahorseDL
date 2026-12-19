@@ -47,6 +47,7 @@ data class VideoInfo(
     val isPlaylist: Boolean,
     val entries: List<PlaylistEntry>,
     val sizes: Map<QualityPreset, SizeEstimate>,
+    val availableHeights: Set<Int> = emptySet(),
     val postType: PostType = PostType.VIDEO,
     val slides: List<MediaSlide> = emptyList()
 ) {

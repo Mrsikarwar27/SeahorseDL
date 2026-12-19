@@ -57,14 +57,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seahorsedl.app.data.db.DownloadTaskEntity
 import com.seahorsedl.app.data.db.HistoryEntity
 import com.seahorsedl.app.data.model.DownloadStatus
-import com.seahorsedl.app.data.model.ProgressSnapshot
+import com.seahorsedl.app.data.model.DownloadProgress
+import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.formatBytes
-import com.seahorsedl.app.data.model.formatEta
-import com.seahorsedl.app.data.model.formatSpeed
+import com.seahorsedl.app.data.model.progressSummary
 import com.seahorsedl.app.engine.UrlValidator
 import com.seahorsedl.app.ui.components.SeahorseLogo
 import com.seahorsedl.app.ui.components.ThumbnailImage
-import com.seahorsedl.app.ui.sheet.DownloadSheet
+import com.seahorsedl.app.ui.sheet.QualitySheet
 import com.seahorsedl.app.ui.sheet.PhotoSheet
 import java.io.File
 
@@ -183,19 +183,20 @@ fun HomeScreen(
         }
     }
 
-    state.sheetInfo?.let { info ->
-        if (info.isPhotoPost) {
+    val sheetState = state.sheetState
+    if (sheetState != null) {
+        QualitySheet(
+            state = sheetState,
+            initialPreset = state.lastPreset,
+            onDownload = viewModel::downloadFromSheet,
+            onDismiss = viewModel::dismissSheet
+        )
+    } else {
+        state.sheetInfo?.takeIf { it.isPhotoPost }?.let { info ->
             PhotoSheet(
                 info = info,
                 onDismiss = viewModel::dismissSheet,
                 onDownload = viewModel::downloadSlides
-            )
-        } else {
-            DownloadSheet(
-                info = info,
-                initialPreset = state.lastPreset,
-                onDismiss = viewModel::dismissSheet,
-                onDownload = viewModel::download
             )
         }
     }
@@ -346,7 +347,7 @@ private fun LinkInputSection(
 @Composable
 private fun ActiveDownloadsSection(
     tasks: List<DownloadTaskEntity>,
-    progress: Map<String, ProgressSnapshot>
+    progress: Map<String, DownloadProgress>
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -366,10 +367,15 @@ private fun ActiveDownloadsSection(
 @Composable
 private fun ActiveDownloadCard(
     task: DownloadTaskEntity,
-    snapshot: ProgressSnapshot?
+    snapshot: DownloadProgress?
 ) {
-    val fraction = (snapshot?.progress ?: task.progress).coerceIn(0f, 1f)
-    val percent = (fraction * 100f).toInt()
+    val progress = snapshot ?: DownloadProgress(
+        percent = task.progress,
+        totalBytes = if (task.isPhoto) null else task.sizeBytes,
+        totalApproximate = !task.isPhoto && task.sizeApproximate,
+        preparing = task.status == DownloadStatus.DOWNLOADING && task.progress <= 0f
+    )
+    val fraction = progress.percent.coerceIn(0f, 1f)
     val queued = task.status == DownloadStatus.QUEUED
 
     Surface(
@@ -407,15 +413,9 @@ private fun ActiveDownloadCard(
                     )
                     Text(
                         text = if (queued) {
-                            "Queued"
+                            "Queued · ${QualityPreset.fromKey(task.presetKey).shortLabel}"
                         } else {
-                            buildString {
-                                append("$percent%")
-                                val speed = snapshot?.speedBytesPerSec ?: 0L
-                                if (speed > 0L) append(" · ").append(formatSpeed(speed))
-                                val eta = snapshot?.etaSeconds ?: 0L
-                                if (eta > 0L) append(" · ETA ").append(formatEta(eta))
-                            }
+                            "${QualityPreset.fromKey(task.presetKey).shortLabel} · ${progressSummary(progress)}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -423,15 +423,26 @@ private fun ActiveDownloadCard(
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { if (queued) 0f else fraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            )
+            if (queued || progress.indeterminate) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            }
         }
     }
 }
@@ -478,7 +489,7 @@ private fun RecentSection(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = formatBytes(item.sizeBytes),
+                        text = "${QualityPreset.fromKey(item.presetKey).shortLabel} · ${formatBytes(item.sizeBytes)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

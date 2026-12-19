@@ -325,7 +325,7 @@ fun SettingsScreen(
                         )
                         Text(
                             text = state.availableUpdateVersion?.let {
-                                "New update available — SeahorseDL v$it"
+                                "New update available - SeahorseDL v$it"
                             } ?: "SeahorseDL is up to date",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -491,7 +491,7 @@ private fun PresetDialog(
         title = { Text("Default quality") },
         text = {
             Column {
-                QualityPreset.entries.forEach { preset ->
+                QualityPreset.selectablePresets.forEach { preset ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -554,13 +554,12 @@ private fun themeLabel(mode: ThemeMode): String = when (mode) {
     ThemeMode.DARK -> "Dark"
 }
 
-private fun presetSizeHint(preset: QualityPreset): String = when (preset) {
-    QualityPreset.VIDEO_MAX -> "Best available video + audio as MP4"
-    QualityPreset.VIDEO_720 -> "Video up to 720p as MP4"
-    QualityPreset.VIDEO_480 -> "Video up to 480p as MP4"
-    QualityPreset.AUDIO_M4A -> "Audio only, M4A"
-    QualityPreset.AUDIO_MP3 -> "Audio only, MP3"
-    QualityPreset.PHOTO -> "Instagram photos at highest resolution"
+private fun presetSizeHint(preset: QualityPreset): String = when {
+    preset == QualityPreset.VIDEO_MAX -> "Best available video + audio"
+    preset.isVideo -> "Video up to ${preset.height}p when available"
+    preset == QualityPreset.AUDIO_M4A -> "Audio only, M4A"
+    preset == QualityPreset.AUDIO_MP3 -> "Audio only, MP3"
+    else -> "Instagram photos at highest resolution"
 }
 
 private fun folderLabel(uri: String?): String {

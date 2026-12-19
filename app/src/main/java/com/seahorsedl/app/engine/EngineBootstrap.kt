@@ -22,7 +22,7 @@ object EngineBootstrap {
     private const val INIT_TIMEOUT_SECONDS = 180L
     private const val PREFS_NAME = "engine_bootstrap"
     private const val KEY_BUNDLED_VERSION = "bundled_engine_version"
-    const val BUNDLED_ENGINE_VERSION = "2026.12.06"
+    const val BUNDLED_ENGINE_VERSION = "2026.12.12"
 
     private val latch = CountDownLatch(1)
     private val started = AtomicBoolean(false)
@@ -38,6 +38,7 @@ object EngineBootstrap {
                 seedBundledEngine(appContext)
                 YoutubeDL.init(appContext)
                 FFmpeg.init(appContext)
+                ensureFfmpegRuntime(appContext)
                 Log.i(TAG, "yt-dlp engine ready: ${YoutubeDL.version(appContext)}")
             } catch (t: Throwable) {
                 failure = t
@@ -64,6 +65,26 @@ object EngineBootstrap {
             .onFailure { Log.w(TAG, "Unable to remove stale bundled engine", it) }
 
         prefs.edit().putString(KEY_BUNDLED_VERSION, BUNDLED_ENGINE_VERSION).apply()
+    }
+
+    /**
+     * The bundled FFmpeg binary is dynamically linked and needs libc++_shared.so,
+     * which the FFmpeg package does not ship. The Python package does ship a copy
+     * under curl_cffi.libs. Place it on the library's LD_LIBRARY_PATH so yt-dlp can
+     * actually merge video and audio instead of treating FFmpeg as missing.
+     */
+    private fun ensureFfmpegRuntime(context: Context) {
+        val pythonLibDir = File(
+            context.noBackupFilesDir,
+            "${YoutubeDL.baseName}/packages/python/usr/lib"
+        )
+        val target = File(pythonLibDir, "libc++_shared.so")
+        if (target.exists() || !pythonLibDir.isDirectory) return
+        val source = pythonLibDir.walkTopDown()
+            .firstOrNull { it.isFile && it.name.startsWith("libc++_shared") }
+            ?: return
+        runCatching { source.copyTo(target, overwrite = false) }
+            .onFailure { Log.w(TAG, "Unable to provide libc++_shared for FFmpeg", it) }
     }
 
     /**

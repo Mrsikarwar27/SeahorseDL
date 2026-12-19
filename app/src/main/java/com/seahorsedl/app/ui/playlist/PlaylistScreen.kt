@@ -201,7 +201,7 @@ private fun PresetSelector(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(items = QualityPreset.entries, key = { it.key }) { preset ->
+        items(items = QualityPreset.selectablePresets, key = { it.key }) { preset ->
             FilterChip(
                 selected = preset == selected,
                 onClick = { onSelect(preset) },

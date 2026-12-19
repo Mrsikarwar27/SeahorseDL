@@ -29,12 +29,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seahorsedl.app.data.db.DownloadTaskEntity
+import com.seahorsedl.app.data.model.DownloadProgress
 import com.seahorsedl.app.data.model.DownloadStatus
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.SizeEstimate
-import com.seahorsedl.app.data.model.formatEta
 import com.seahorsedl.app.data.model.formatSizeEstimate
-import com.seahorsedl.app.data.model.formatSpeed
+import com.seahorsedl.app.data.model.progressSummary
 import com.seahorsedl.app.ui.components.EmptyState
 import com.seahorsedl.app.ui.components.SeahorseTopBar
 import com.seahorsedl.app.ui.components.ThumbnailImage
@@ -107,7 +107,13 @@ private fun TaskCard(
     val task = item.task
     val failed = task.status == DownloadStatus.FAILED
     val preset = QualityPreset.fromKey(task.presetKey)
-    val fraction = (item.snapshot?.progress ?: task.progress).coerceIn(0f, 1f)
+    val snapshot = item.snapshot ?: DownloadProgress(
+        percent = task.progress,
+        totalBytes = if (task.isPhoto) null else task.sizeBytes,
+        totalApproximate = !task.isPhoto && task.sizeApproximate,
+        preparing = task.status == DownloadStatus.DOWNLOADING && task.progress <= 0f
+    )
+    val fraction = snapshot.percent.coerceIn(0f, 1f)
     val percent = (fraction * 100f).toInt()
 
     Card(
@@ -166,26 +172,20 @@ private fun TaskCard(
 
             when (task.status) {
                 DownloadStatus.DOWNLOADING -> {
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    val snapshot = item.snapshot
-                    val stats = buildList {
-                        add("$percent%")
-                        if (snapshot != null && snapshot.speedBytesPerSec > 0L) {
-                            add(formatSpeed(snapshot.speedBytesPerSec))
-                        }
-                        if (snapshot != null && snapshot.etaSeconds > 0L) {
-                            add("ETA ${formatEta(snapshot.etaSeconds)}")
-                        }
-                    }.joinToString(" · ")
+                    if (snapshot.indeterminate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stats,
+                            text = progressSummary(snapshot),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -196,6 +196,7 @@ private fun TaskCard(
                 }
 
                 DownloadStatus.QUEUED -> {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically

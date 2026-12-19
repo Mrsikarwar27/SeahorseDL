@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,23 +36,39 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.seahorsedl.app.data.model.QualityPreset
-import com.seahorsedl.app.data.model.SizeEstimate
-import com.seahorsedl.app.data.model.VideoInfo
 import com.seahorsedl.app.data.model.formatDuration
-import com.seahorsedl.app.data.model.formatSizeEstimate
+import com.seahorsedl.app.engine.SeahorseTrace
+import com.seahorsedl.app.engine.SheetUiState
 import com.seahorsedl.app.ui.components.ThumbnailImage
 import com.seahorsedl.app.ui.theme.BottomSheetShape
 
+private val QUALITY_OPTIONS = listOf(
+    QualityPreset.VIDEO_MAX,
+    QualityPreset.VIDEO_2160,
+    QualityPreset.VIDEO_1440,
+    QualityPreset.VIDEO_1080,
+    QualityPreset.VIDEO_720,
+    QualityPreset.VIDEO_480,
+    QualityPreset.VIDEO_360,
+    QualityPreset.AUDIO_M4A,
+    QualityPreset.AUDIO_MP3
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadSheet(
-    info: VideoInfo,
+fun QualitySheet(
+    state: SheetUiState,
     initialPreset: QualityPreset,
-    onDismiss: () -> Unit,
-    onDownload: (QualityPreset) -> Unit
+    onDownload: (QualityPreset) -> Unit,
+    onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var preset by rememberSaveable { mutableStateOf(initialPreset) }
+    LaunchedEffect(Unit) { SeahorseTrace.mark("sheet_visible") }
+
+    val initial = rememberSaveable(state.url, initialPreset) {
+        if (initialPreset in QUALITY_OPTIONS) initialPreset else QualityPreset.VIDEO_720
+    }
+    var selected by rememberSaveable(state.url, initial) { mutableStateOf(initial) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -62,11 +80,10 @@ fun DownloadSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -75,66 +92,66 @@ fun DownloadSheet(
                     .clip(RoundedCornerShape(12.dp))
             ) {
                 ThumbnailImage(
-                    url = info.thumbnailUrl,
-                    contentDescription = info.title,
+                    url = state.preview.thumbnailUrl,
+                    contentDescription = state.preview.title,
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 12.dp
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = formatDuration(info.durationSeconds),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
+                val duration = state.preview.durationSeconds
+                if (duration != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = formatDuration(duration),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White
+                        )
+                    }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = info.title,
+                    text = state.preview.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val channel = info.channel
-                if (!channel.isNullOrBlank()) {
+                val subtitle = state.preview.channel?.takeIf { it.isNotBlank() }
+                    ?: state.preview.host
+                if (subtitle.isNotBlank()) {
                     Text(
-                        text = channel,
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            PresetGroup(
-                label = "Video",
-                presets = QualityPreset.videoPresets,
-                sizes = info.sizes,
-                selected = preset,
-                onSelect = { preset = it }
-            )
-
-            PresetGroup(
-                label = "Audio",
-                presets = QualityPreset.audioPresets,
-                sizes = info.sizes,
-                selected = preset,
-                onSelect = { preset = it }
-            )
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 340.dp)
+            ) {
+                items(QUALITY_OPTIONS, key = { it.key }) { option ->
+                    QualityRow(
+                        label = labelFor(option),
+                        selected = selected == option,
+                        onSelect = { selected = option }
+                    )
+                }
+            }
 
             Button(
-                onClick = { onDownload(preset) },
+                onClick = { onDownload(selected) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(52.dp)
             ) {
                 Text("Download")
             }
@@ -143,39 +160,8 @@ fun DownloadSheet(
 }
 
 @Composable
-private fun PresetGroup(
+private fun QualityRow(
     label: String,
-    presets: List<QualityPreset>,
-    sizes: Map<QualityPreset, SizeEstimate>,
-    selected: QualityPreset,
-    onSelect: (QualityPreset) -> Unit
-) {
-    val hasSizes = sizes.isNotEmpty()
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Column {
-            presets.forEach { option ->
-                PresetRow(
-                    preset = option,
-                    size = sizes[option] ?: SizeEstimate.Unknown,
-                    hasSizes = hasSizes,
-                    selected = selected == option,
-                    onSelect = { onSelect(option) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PresetRow(
-    preset: QualityPreset,
-    size: SizeEstimate,
-    hasSizes: Boolean,
     selected: Boolean,
     onSelect: () -> Unit
 ) {
@@ -187,25 +173,28 @@ private fun PresetRow(
                 onClick = onSelect,
                 role = Role.RadioButton
             )
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(selected = selected, onClick = null)
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp)
-        ) {
-            Text(
-                text = preset.shortLabel,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = if (!hasSizes) "—" else formatSizeEstimate(size),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 12.dp)
+        )
     }
+}
+
+private fun labelFor(preset: QualityPreset): String = when (preset) {
+    QualityPreset.VIDEO_MAX -> "Maximum"
+    QualityPreset.VIDEO_2160 -> "4K"
+    QualityPreset.VIDEO_1440 -> "1440p"
+    QualityPreset.VIDEO_1080 -> "1080p"
+    QualityPreset.VIDEO_720 -> "720p"
+    QualityPreset.VIDEO_480 -> "480p"
+    QualityPreset.VIDEO_360 -> "360p"
+    QualityPreset.AUDIO_M4A -> "Audio M4A"
+    QualityPreset.AUDIO_MP3 -> "Audio MP3"
+    else -> preset.shortLabel
 }

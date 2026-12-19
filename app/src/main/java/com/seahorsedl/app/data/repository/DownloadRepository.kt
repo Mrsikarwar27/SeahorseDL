@@ -7,16 +7,15 @@ import com.seahorsedl.app.data.model.DownloadStatus
 import com.seahorsedl.app.data.model.MediaKind
 import com.seahorsedl.app.data.model.MediaSlide
 import com.seahorsedl.app.data.model.PlaylistEntry
-import com.seahorsedl.app.data.model.ProgressSnapshot
+import com.seahorsedl.app.data.model.DownloadProgress
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.model.SizeEstimate
 import com.seahorsedl.app.data.model.VideoInfo
 import com.seahorsedl.app.engine.UrlValidator
 import com.seahorsedl.app.engine.YtDlpEngine
 import com.seahorsedl.app.service.DownloadManager
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.StateFlow
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,17 +28,20 @@ import javax.inject.Singleton
 class DownloadRepository @Inject constructor(
     private val engine: YtDlpEngine,
     private val manager: DownloadManager,
+    private val progressRepository: DownloadProgressRepository,
     private val taskDao: DownloadTaskDao,
     private val settingsRepository: SettingsRepository
 ) {
 
     val tasks: Flow<List<DownloadTaskEntity>> = taskDao.observeAll()
 
-    /** UI progress is sampled so fast yt-dlp callbacks update the UI once per 500 ms. */
-    @OptIn(FlowPreview::class)
-    val progress: Flow<Map<String, ProgressSnapshot>> = manager.progress.sample(500L)
+    /** Shared progress store; it publishes at most once per 500 ms. */
+    val progress: StateFlow<Map<String, DownloadProgress>> = progressRepository.progress
 
     fun getCachedInfo(url: String): VideoInfo? = engine.getCachedInfo(url)
+
+    /** Warm the native YouTube extractor in the background as soon as a link arrives. */
+    fun prefetchNative(url: String) = engine.prefetchNative(url)
 
     suspend fun fetchInfo(url: String): Result<VideoInfo> = engine.fetchInfo(url)
 

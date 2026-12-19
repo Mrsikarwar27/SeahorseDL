@@ -70,7 +70,11 @@ class FileExporter @Inject constructor(
         title: String,
         deterministicName: String? = null
     ): ExportedFile {
-        val mime = PresetMapper.mimeTypeFor(preset)
+        val mime = when (tempFile.extension.lowercase()) {
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            else -> PresetMapper.mimeTypeFor(preset)
+        }
         val fileName = deterministicName?.let { sanitizeFileName(it, tempFile.extension) }
             ?: buildFileName(title, tempFile.extension.ifBlank { PresetMapper.extensionFor(preset) })
         val settings = settingsRepository.current()

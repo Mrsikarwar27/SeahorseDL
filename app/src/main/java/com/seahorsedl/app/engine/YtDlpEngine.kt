@@ -32,7 +32,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed interface DownloadOutcome {
-    data class Success(val file: File, val sizeBytes: Long) : DownloadOutcome
+    data class Success(
+        val file: File,
+        val sizeBytes: Long,
+        val width: Int? = null,
+        val height: Int? = null,
+        val qualityLabel: String? = null
+    ) : DownloadOutcome
     data object Interrupted : DownloadOutcome
     data class Failure(
         val rawError: String?,
@@ -47,7 +53,8 @@ sealed interface DownloadOutcome {
 @Singleton
 class YtDlpEngine @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val fileExporter: FileExporter
+    private val fileExporter: FileExporter,
+    private val nativeEngine: NativeYouTubeEngine
 ) {
 
     private companion object {
@@ -58,6 +65,7 @@ class YtDlpEngine @Inject constructor(
             "mp4,mkv,webm,mov,m4a,mp3,opus,ogg,aac,flac,wav,jpg,jpeg,png"
         val MEDIA_EXTENSIONS = AUDIO_MEDIA_EXTENSIONS.split(',').toSet()
         const val EJS_REMOTE_COMPONENTS = "ejs:github"
+        val SUPPORTED_HEIGHTS = listOf(2160, 1440, 1080, 720, 480, 360)
     }
 
     private val json = Json {
@@ -104,6 +112,17 @@ class YtDlpEngine @Inject constructor(
     }
 
     fun isBusy(): Boolean = activeDownloads.get() > 0
+
+    /**
+     * Starts in-process native YouTube extraction in the background as soon as a
+     * link is pasted or shared, so tapping Download does not wait for metadata.
+     */
+    fun prefetchNative(rawUrl: String) {
+        val valid = UrlValidator.validate(rawUrl) as? UrlValidator.Result.Valid ?: return
+        if (valid.platform != UrlValidator.Platform.YOUTUBE) return
+        if (valid.normalizedUrl.contains("/playlist") || valid.normalizedUrl.contains("list=")) return
+        runCatching { nativeEngine.prefetch(valid.normalizedUrl) }
+    }
 
     fun getCachedInfo(rawUrl: String): VideoInfo? {
         val url = UrlValidator.normalizeOrNull(rawUrl) ?: rawUrl
@@ -155,7 +174,7 @@ class YtDlpEngine @Inject constructor(
         val request = YoutubeDLRequest(url)
         request.addOption("--dump-single-json")
         request.addOption("--no-warnings")
-        request.addOption("--no-cache-dir")
+        request.addOption("--cache-dir", cacheDir().absolutePath)
         request.addOption("--no-mtime")
         request.addOption("--ignore-config")
         addJsRuntime(request)
@@ -164,8 +183,8 @@ class YtDlpEngine @Inject constructor(
             // image candidates in the thumbnails array of each playlist entry.
             request.addOption("--ignore-no-formats-error")
         } else if (isYoutube(url)) {
-            // EJS adds the challenge-solver components. Player clients are
-            // intentionally not pinned.
+            // The EJS challenge solver is fetched once and then reused from the
+            // persistent cache dir above, so later extractions work offline.
             request.addOption("--remote-components", EJS_REMOTE_COMPONENTS)
         }
         // Instagram carousels are playlists. Never suppress their entries.
@@ -209,19 +228,34 @@ class YtDlpEngine @Inject constructor(
         playlistIndex: Int? = null,
         directImageUrl: String? = null,
         fileStem: String? = null,
-        onProgress: (progress: Float, etaSeconds: Long) -> Unit
+        onProgress: (progress: Float, etaSeconds: Long, rawLine: String) -> Unit
     ): DownloadOutcome {
         activeDownloads.incrementAndGet()
         try {
             if (directImageUrl != null) {
                 return downloadImage(taskId, directImageUrl, fileStem, onProgress)
             }
-            EngineBootstrap.awaitReadyBlocking()
             val normalizedUrl = UrlValidator.normalizeOrNull(url) ?: url
             val platform = (UrlValidator.validate(normalizedUrl) as? UrlValidator.Result.Valid)
                 ?.platform
                 ?: UrlValidator.Platform.YOUTUBE
 
+            // YouTube fast path: extract and download in-process with NewPipeExtractor
+            // and OkHttp. Instagram, photos, carousels and playlists skip this.
+            if (platform == UrlValidator.Platform.YOUTUBE &&
+                playlistIndex == null &&
+                (preset.isVideo || preset.isAudio) &&
+                !normalizedUrl.contains("/playlist") &&
+                !normalizedUrl.contains("list=")
+            ) {
+                when (val native = nativeEngine.download(taskId, normalizedUrl, preset, onProgress)) {
+                    is NativeYouTubeEngine.Outcome.Success -> return native.outcome
+                    NativeYouTubeEngine.Outcome.Interrupted -> return DownloadOutcome.Interrupted
+                    NativeYouTubeEngine.Outcome.Fallback -> Unit
+                }
+            }
+
+            EngineBootstrap.awaitReadyBlocking()
             val dir = fileExporter.tempDir(taskId)
             val suffix = if (preset == QualityPreset.PHOTO) "photo" else preset.key
             val outputTemplate = if (playlistIndex != null) {
@@ -230,7 +264,6 @@ class YtDlpEngine @Inject constructor(
                 File(dir, "%(id)s_$suffix.%(ext)s").absolutePath
             }
 
-            val usedCache = playlistIndex == null && hasFreshCache(normalizedUrl)
             var outcome = attemptDownload(
                 taskId = taskId,
                 url = normalizedUrl,
@@ -238,33 +271,13 @@ class YtDlpEngine @Inject constructor(
                 preset = preset,
                 outputTemplate = outputTemplate,
                 playlistIndex = playlistIndex,
-                useCachedInfo = usedCache,
                 onProgress = onProgress
             )
 
-            // Signed CDN URLs expire after roughly six hours. On a stale-link failure,
-            // drop the cache and extract once more, then resume the .part file.
-            if (outcome is DownloadOutcome.Failure && usedCache) {
-                invalidateInfo(normalizedUrl)
-                outcome = attemptDownload(
-                    taskId = taskId,
-                    url = normalizedUrl,
-                    platform = platform,
-                    preset = preset,
-                    outputTemplate = outputTemplate,
-                    playlistIndex = playlistIndex,
-                    useCachedInfo = false,
-                    onProgress = onProgress
-                )
-            }
-
-            // A 403 in the middle of a download means the media link went stale.
-            // Re-extract once and resume the existing .part file.
+            // One retry for a rejected or expired media URL. No loops.
             if (outcome is DownloadOutcome.Failure &&
-                outcome.kind == FailureKind.FORBIDDEN &&
-                !usedCache
+                (ErrorMapper.isExpiredLink(outcome.rawError) || outcome.kind == FailureKind.FORBIDDEN)
             ) {
-                invalidateInfo(normalizedUrl)
                 outcome = attemptDownload(
                     taskId = taskId,
                     url = normalizedUrl,
@@ -272,30 +285,12 @@ class YtDlpEngine @Inject constructor(
                     preset = preset,
                     outputTemplate = outputTemplate,
                     playlistIndex = playlistIndex,
-                    useCachedInfo = false,
                     onProgress = onProgress
                 )
             }
 
-            // Extraction failures indicate a stale engine. Force one engine update and
-            // retry exactly once.
-            if (outcome is DownloadOutcome.Failure && outcome.kind == FailureKind.EXTRACTION) {
-                runBlocking { updateEngine(EngineChannel.NIGHTLY) }
-                    .onFailure { Log.w(TAG, "Engine update before retry failed", it) }
-                outcome = attemptDownload(
-                    taskId = taskId,
-                    url = normalizedUrl,
-                    platform = platform,
-                    preset = preset,
-                    outputTemplate = outputTemplate,
-                    playlistIndex = playlistIndex,
-                    useCachedInfo = false,
-                    onProgress = onProgress
-                )
-            }
-
-            // Throttling on YouTube: retry once with the native downloader and a
-            // fresh extraction, resuming the same .part file.
+            // Throttling on YouTube: retry once with the native downloader,
+            // resuming the same .part file.
             if (outcome is DownloadOutcome.Failure &&
                 outcome.kind == FailureKind.THROTTLED &&
                 platform == UrlValidator.Platform.YOUTUBE
@@ -307,8 +302,21 @@ class YtDlpEngine @Inject constructor(
                     preset = preset,
                     outputTemplate = outputTemplate,
                     playlistIndex = playlistIndex,
-                    useCachedInfo = false,
                     onProgress = onProgress
+                )
+            }
+            // A file that failed output verification gets exactly one corrective retry
+            // with a progressive (video+audio) selector. No loops.
+            if (outcome is DownloadOutcome.Failure && outcome.kind == FailureKind.INVALID_OUTPUT) {
+                outcome = attemptDownload(
+                    taskId = taskId,
+                    url = normalizedUrl,
+                    platform = platform,
+                    preset = preset,
+                    outputTemplate = outputTemplate,
+                    playlistIndex = playlistIndex,
+                    onProgress = onProgress,
+                    forceProgressive = true
                 )
             }
             return outcome
@@ -331,13 +339,14 @@ class YtDlpEngine @Inject constructor(
         preset: QualityPreset,
         outputTemplate: String,
         playlistIndex: Int?,
-        useCachedInfo: Boolean,
-        onProgress: (Float, Long) -> Unit
+        onProgress: (Float, Long, String) -> Unit,
+        forceProgressive: Boolean = false
     ): DownloadOutcome {
         return try {
             val request = YoutubeDLRequest(url)
             PresetMapper.applyBaseDownloadOptions(request, outputTemplate, platform)
-            PresetMapper.applyPreset(request, preset, platform)
+            PresetMapper.applyPreset(request, preset, platform, forceProgressive)
+            request.addOption("--cache-dir", cacheDir().absolutePath)
             addJsRuntime(request)
             if (platform == UrlValidator.Platform.YOUTUBE) {
                 request.addOption("--remote-components", EJS_REMOTE_COMPONENTS)
@@ -347,26 +356,13 @@ class YtDlpEngine @Inject constructor(
             } else {
                 request.addOption("--no-playlist")
             }
-            if (useCachedInfo) {
-                cacheFileFor(url, allowPlaylist = true)?.takeIf { it.exists() }?.let { file ->
-                    request.addOption("--load-info-json", file.absolutePath)
-                }
-            }
 
-            YoutubeDL.execute(request, taskId) { progress, etaSeconds, _ ->
+            YoutubeDL.execute(request, taskId) { progress, etaSeconds, line ->
                 val fraction = if (progress > 1f) progress / 100f else progress
-                onProgress(fraction.coerceIn(0f, 1f), etaSeconds.coerceAtLeast(0L))
+                onProgress(fraction.coerceIn(0f, 1f), etaSeconds.coerceAtLeast(0L), line.orEmpty())
             }
 
-            val file = findMediaFile(fileExporter.tempDir(taskId))
-            if (file == null) {
-                DownloadOutcome.Failure(
-                    "download finished but no output file was found",
-                    FailureKind.UNKNOWN
-                )
-            } else {
-                DownloadOutcome.Success(file, file.length())
-            }
+            verifyOutput(fileExporter.tempDir(taskId), preset)
         } catch (e: YoutubeDL.CanceledException) {
             DownloadOutcome.Interrupted
         } catch (e: InterruptedException) {
@@ -378,12 +374,76 @@ class YtDlpEngine @Inject constructor(
         }
     }
 
+    /**
+     * Picks the real merged output and checks its tracks with [MediaInspector]. A
+     * video download without both a video and an audio track is rejected, its files
+     * are deleted and the caller performs one corrective retry.
+     */
+    private fun verifyOutput(dir: File, preset: QualityPreset): DownloadOutcome {
+        val candidates = findMediaFiles(dir)
+        if (candidates.isEmpty()) {
+            return DownloadOutcome.Failure(
+                "download finished but no output file was found",
+                FailureKind.INVALID_OUTPUT
+            )
+        }
+
+        if (preset.isImage) {
+            val file = candidates.first()
+            return DownloadOutcome.Success(file, file.length(), qualityLabel = "Photo")
+        }
+
+        val checked = candidates.mapNotNull { file ->
+            MediaInspector.inspect(file)?.let { info -> file to info }
+        }
+
+        val chosen = when {
+            preset.isVideo -> checked.firstOrNull { it.second.hasVideo && it.second.hasAudio }
+            preset.isAudio -> checked.firstOrNull { it.second.hasAudio }
+            else -> null
+        }
+
+        if (chosen == null) {
+            // Never leave a bad file behind for --continue or a later retry.
+            candidates.forEach { runCatching { it.delete() } }
+            val detail = if (preset.isVideo) {
+                "output had no usable video and audio tracks"
+            } else {
+                "output had no usable audio track"
+            }
+            return DownloadOutcome.Failure(detail, FailureKind.INVALID_OUTPUT)
+        }
+
+        val (file, info) = chosen
+        // A requested HD/4K video that only produced a 360p-or-lower stream means the
+        // extraction lost the high formats (usually a JS challenge setup problem).
+        // Treat it as a failure instead of quietly saving a low-quality file.
+        if (preset.isVideo && preset.height != null && preset.height > 360 &&
+            (info.height ?: 0) in 1..360
+        ) {
+            candidates.forEach { runCatching { it.delete() } }
+            return DownloadOutcome.Failure(
+                "only a ${info.height}p stream was available for a ${preset.height}p request",
+                FailureKind.INVALID_OUTPUT
+            )
+        }
+        // Remove sibling component files so only the finished file remains.
+        candidates.filter { it != file }.forEach { runCatching { it.delete() } }
+        return DownloadOutcome.Success(
+            file = file,
+            sizeBytes = file.length(),
+            width = info.width,
+            height = info.height,
+            qualityLabel = if (preset.isVideo) QualityPreset.labelForHeight(info.height) else null
+        )
+    }
+
     /** Direct image fetch for Instagram photo/carousel slides. */
     private fun downloadImage(
         taskId: String,
         imageUrl: String,
         fileStem: String?,
-        onProgress: (Float, Long) -> Unit
+        onProgress: (Float, Long, String) -> Unit
     ): DownloadOutcome {
         val dir = fileExporter.tempDir(taskId)
         val extension = imageUrl.substringBefore('?').substringAfterLast('.', "jpg")
@@ -425,7 +485,7 @@ class YtDlpEngine @Inject constructor(
                         val now = System.currentTimeMillis()
                         if (total != null && now - lastEmit >= 500L) {
                             lastEmit = now
-                            onProgress((copied.toDouble() / total).toFloat(), 0L)
+                            onProgress((copied.toDouble() / total).toFloat(), 0L, "")
                         }
                     }
                 }
@@ -435,7 +495,7 @@ class YtDlpEngine @Inject constructor(
                 part.copyTo(target, overwrite = true)
                 part.delete()
             }
-            onProgress(1f, 0L)
+            onProgress(1f, 0L, "")
             DownloadOutcome.Success(target, target.length())
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -449,6 +509,7 @@ class YtDlpEngine @Inject constructor(
 
     /** Stops the running process for [processId]. .part files are kept. */
     fun cancel(processId: String) {
+        runCatching { nativeEngine.cancel(processId) }
         runCatching { YoutubeDL.destroyProcessById(processId) }
     }
 
@@ -507,16 +568,14 @@ class YtDlpEngine @Inject constructor(
         }.getOrNull()
     }
 
-    private fun findMediaFile(dir: File): File? {
-        if (!dir.exists()) return null
-        val files = dir.walkTopDown()
+    /** Finished files newest first, so the merged output is checked before components. */
+    private fun findMediaFiles(dir: File): List<File> {
+        if (!dir.exists()) return emptyList()
+        return dir.walkTopDown()
             .filter { it.isFile }
             .filter { it.extension.lowercase() in MEDIA_EXTENSIONS }
+            .sortedByDescending { it.lastModified() }
             .toList()
-        return files.maxByOrNull { it.lastModified() }
-            ?: dir.listFiles()
-                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-                ?.maxByOrNull { it.length() }
     }
 
     // -------------------------------------------------------------------- parsing
@@ -559,6 +618,7 @@ class YtDlpEngine @Inject constructor(
             isPlaylist = false,
             entries = emptyList(),
             sizes = parseSizes(root),
+            availableHeights = parseAvailableHeights(root),
             postType = PostType.VIDEO
         )
     }
@@ -607,6 +667,7 @@ class YtDlpEngine @Inject constructor(
             isPlaylist = false,
             entries = emptyList(),
             sizes = if (hasVideo) parseSizes(root) else emptyMap(),
+            availableHeights = if (hasVideo) parseAvailableHeights(root) else emptySet(),
             postType = if (hasVideo) PostType.VIDEO else PostType.PHOTO,
             slides = listOfNotNull(slide)
         )
@@ -790,11 +851,27 @@ class YtDlpEngine @Inject constructor(
 
         return mapOf(
             QualityPreset.VIDEO_MAX to videoEstimate(null),
+            QualityPreset.VIDEO_2160 to videoEstimate(2160),
+            QualityPreset.VIDEO_1440 to videoEstimate(1440),
+            QualityPreset.VIDEO_1080 to videoEstimate(1080),
             QualityPreset.VIDEO_720 to videoEstimate(720),
             QualityPreset.VIDEO_480 to videoEstimate(480),
+            QualityPreset.VIDEO_360 to videoEstimate(360),
             QualityPreset.AUDIO_M4A to audioEstimate,
             QualityPreset.AUDIO_MP3 to audioEstimate
         )
+    }
+
+    /** Supported heights that really exist as a video format in the extracted info. */
+    private fun parseAvailableHeights(root: JsonObject): Set<Int> {
+        val formats = root["formats"] as? JsonArray ?: return emptySet()
+        val heights = formats.mapNotNull { element ->
+            val format = element as? JsonObject ?: return@mapNotNull null
+            val vcodec = format.string("vcodec")
+            if (vcodec == "none") return@mapNotNull null
+            format.int("height")?.takeIf { it > 0 }
+        }
+        return SUPPORTED_HEIGHTS.filter { target -> heights.any { it in (target * 9 / 10)..target } }.toSet()
     }
 
     private fun lastThumbnail(obj: JsonObject): String? =
@@ -805,6 +882,16 @@ class YtDlpEngine @Inject constructor(
 
     private fun youtubeThumb(id: String): String? =
         if (id.length == 11) "https://i.ytimg.com/vi/$id/hqdefault.jpg" else null
+
+    /**
+     * Persistent yt-dlp cache in app-private storage. Keeping it across launches makes
+     * extraction and the offline EJS challenge solver faster.
+     */
+    private fun cacheDir(): File {
+        val dir = File(context.filesDir, "yt-dlp-cache")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
 
     /**
      * QuickJS-ng is bundled as libqjs.so. youtubedl-android also adds this option,

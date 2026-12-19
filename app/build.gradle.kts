@@ -17,8 +17,8 @@ android {
         applicationId = "com.seahorsedl.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.3"
+        versionCode = 5
+        versionName = "1.2.5"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -48,6 +48,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -136,6 +137,9 @@ dependencies {
     implementation(libs.ytdlnis.python)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+    implementation(libs.newpipe.extractor)
+    implementation(libs.okhttp)
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
