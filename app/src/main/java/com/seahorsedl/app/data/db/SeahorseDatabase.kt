@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DownloadTaskEntity::class, HistoryEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -79,6 +79,15 @@ abstract class SeahorseDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE `download_tasks` ADD COLUMN `isPhoto` INTEGER NOT NULL DEFAULT 0"
                 )
+            }
+        }
+
+        /** Store the verified dimensions so history can show the real saved size. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `history` ADD COLUMN `width` INTEGER")
+                db.execSQL("ALTER TABLE `history` ADD COLUMN `height` INTEGER")
+                db.execSQL("ALTER TABLE `history` ADD COLUMN `sourceLabel` TEXT")
             }
         }
     }

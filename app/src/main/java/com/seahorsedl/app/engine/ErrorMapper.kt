@@ -7,6 +7,7 @@ package com.seahorsedl.app.engine
 enum class FailureKind {
     PRIVATE,
     UNAVAILABLE,
+    GATED,
     RATE_LIMIT,
     FORBIDDEN,
     EXTRACTION,
@@ -27,6 +28,8 @@ object ErrorMapper {
 
     const val NETWORK = "Couldn't reach the site. Check your connection."
     const val NOT_PUBLIC = "This post is private or needs a login, so it can't be downloaded."
+    const val INSTAGRAM_GATED =
+        "Instagram didn't show this post without a login. It may be private or temporarily gated; try again later."
     const val UNSUPPORTED = "This link isn't supported. Use a YouTube or Instagram link."
     const val GENERIC = "Something went wrong. Please try again."
     const val NO_STORAGE = "There isn't enough free space for this download."
@@ -45,6 +48,10 @@ object ErrorMapper {
             ClassifiedFailure(kind, text, retryable)
 
         return when {
+            message.contains("instagram gate") ||
+                message.contains("login wall") ->
+                failure(FailureKind.GATED, INSTAGRAM_GATED, true)
+
             message.contains("no space left") ||
                 message.contains("enospc") ||
                 message.contains("disk full") ->

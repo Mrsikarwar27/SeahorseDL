@@ -13,6 +13,7 @@ import com.seahorsedl.app.data.db.HistoryDao
 import com.seahorsedl.app.data.db.HistoryEntity
 import com.seahorsedl.app.data.model.DownloadStatus
 import com.seahorsedl.app.data.model.MediaKind
+import com.seahorsedl.app.data.model.MediaSlide
 import com.seahorsedl.app.data.model.QualityPreset
 import com.seahorsedl.app.data.repository.DownloadProgressRepository
 import com.seahorsedl.app.di.ApplicationScope
@@ -200,17 +201,20 @@ class DownloadManager @Inject constructor(
             ensureService()
 
             val preset = if (task.isPhoto) QualityPreset.PHOTO else QualityPreset.fromKey(task.presetKey)
-            val totalBytes = task.sizeBytes
             val fileStem = if (task.isPhoto) photoFileStem(task) else null
-            val directImageUrl = if (task.isPhoto) {
-                resolvePhotoUrl(task, forceRefresh = false)
-            } else {
-                task.directMediaUrl
+            var photoSlide: MediaSlide? = null
+            if (task.isPhoto) {
+                val resolved = resolvePhotoSlide(task, forceRefresh = false)
+                photoSlide = resolved.getOrNull()
+                if (photoSlide?.imageUrl.isNullOrBlank()) {
+                    val message = resolved.exceptionOrNull()?.let {
+                        ErrorMapper.classify(it.message, isInstagram = true).message
+                    } ?: "Couldn't prepare this photo. Please try again."
+                    markFailed(task.id, message)
+                    return
+                }
             }
-            if (task.isPhoto && directImageUrl.isNullOrBlank()) {
-                markFailed(task.id, "Couldn't prepare this photo. Please try again.")
-                return
-            }
+            val directImageUrl = if (task.isPhoto) photoSlide?.imageUrl else task.directMediaUrl
 
             var outcome = engine.download(
                 taskId = task.id,
@@ -218,7 +222,12 @@ class DownloadManager @Inject constructor(
                 preset = preset,
                 playlistIndex = task.playlistIndex,
                 directImageUrl = directImageUrl,
-                fileStem = fileStem
+                fileStem = fileStem,
+                photoWidth = photoSlide?.width,
+                photoHeight = photoSlide?.height,
+                photoAspectWidth = photoSlide?.aspectWidth,
+                photoAspectHeight = photoSlide?.aspectHeight,
+                photoSourceLabel = photoSlide?.sourceLabel
             ) { fraction, etaSeconds, rawLine ->
                 if (!task.isPhoto) {
                     progressRepository.onProgress(task.id, fraction, etaSeconds, rawLine)
@@ -229,15 +238,21 @@ class DownloadManager @Inject constructor(
             if (task.isPhoto && outcome is DownloadOutcome.Failure &&
                 outcome.kind == FailureKind.FORBIDDEN
             ) {
-                val refreshed = resolvePhotoUrl(task, forceRefresh = true)
-                if (!refreshed.isNullOrBlank() && refreshed != directImageUrl) {
+                val refreshed = resolvePhotoSlide(task, forceRefresh = true).getOrNull()
+                if (!refreshed?.imageUrl.isNullOrBlank()) {
+                    photoSlide = refreshed
                     outcome = engine.download(
                         taskId = task.id,
                         url = task.url,
                         preset = preset,
                         playlistIndex = task.playlistIndex,
-                        directImageUrl = refreshed,
-                        fileStem = fileStem
+                        directImageUrl = refreshed?.imageUrl,
+                        fileStem = fileStem,
+                        photoWidth = refreshed?.width,
+                        photoHeight = refreshed?.height,
+                        photoAspectWidth = refreshed?.aspectWidth,
+                        photoAspectHeight = refreshed?.aspectHeight,
+                        photoSourceLabel = refreshed?.sourceLabel
                     ) { fraction, etaSeconds, rawLine ->
                         if (!task.isPhoto) {
                             progressRepository.onProgress(task.id, fraction, etaSeconds, rawLine)
@@ -334,6 +349,7 @@ class DownloadManager @Inject constructor(
 
             FailureKind.PRIVATE -> markFailed(task.id, ErrorMapper.NOT_PUBLIC)
             FailureKind.UNAVAILABLE -> markFailed(task.id, ErrorMapper.UNAVAILABLE)
+            FailureKind.GATED -> markFailed(task.id, ErrorMapper.INSTAGRAM_GATED)
             FailureKind.STORAGE -> markFailed(task.id, ErrorMapper.NO_STORAGE)
             FailureKind.THROTTLED -> markFailed(task.id, ErrorMapper.THROTTLED)
             FailureKind.EXTRACTION -> markFailed(task.id, ErrorMapper.EXTRACTION)
@@ -385,6 +401,9 @@ class DownloadManager @Inject constructor(
                 filePath = exported.filePath,
                 contentUri = exported.contentUri,
                 mimeType = exported.mimeType,
+                width = outcome.width,
+                height = outcome.height,
+                sourceLabel = outcome.sourceLabel,
                 completedAt = System.currentTimeMillis()
             )
         )
@@ -439,22 +458,35 @@ class DownloadManager @Inject constructor(
 
     /**
      * Instagram image URLs are signed and expire, so they are never persisted. The
-     * URL is resolved from the cached `-J` dump (or a fresh extraction) at download
-     * time and refreshed once if the CDN rejects it.
+     * slide is resolved natively from the public post page at download time and
+     * refreshed once if the CDN rejects it.
      */
-    private suspend fun resolvePhotoUrl(
+    private suspend fun resolvePhotoSlide(
         task: DownloadTaskEntity,
         forceRefresh: Boolean
-    ): String? {
+    ): Result<MediaSlide> {
         if (!forceRefresh && !task.directMediaUrl.isNullOrBlank()) {
-            return task.directMediaUrl
+            return Result.success(
+                MediaSlide(
+                    index = task.playlistIndex ?: 1,
+                    id = task.id,
+                    title = null,
+                    thumbnailUrl = task.thumbnailUrl,
+                    imageUrl = task.directMediaUrl,
+                    isVideo = false,
+                    durationSeconds = null,
+                    width = null,
+                    height = null
+                )
+            )
         }
         val index = task.playlistIndex ?: 1
         if (forceRefresh) engine.invalidateInfo(task.url)
-        val info = engine.fetchInfo(task.url).getOrNull()
-        return info?.slides?.firstOrNull { it.index == index }?.imageUrl
-            ?: info?.slides?.firstOrNull()?.imageUrl
-            ?: task.directMediaUrl
+        return engine.fetchInfo(task.url).mapCatching { info ->
+            info.slides.firstOrNull { it.index == index && !it.isVideo && !it.imageUrl.isNullOrBlank() }
+                ?: info.slides.firstOrNull { !it.isVideo && !it.imageUrl.isNullOrBlank() }
+                ?: throw IllegalStateException("No full-size photo found for slide $index")
+        }
     }
 
     private fun photoFileStem(task: DownloadTaskEntity): String {

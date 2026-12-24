@@ -48,5 +48,8 @@ data class HistoryEntity(
     val filePath: String?,
     val contentUri: String?,
     val mimeType: String,
+    val width: Int? = null,
+    val height: Int? = null,
+    val sourceLabel: String? = null,
     val completedAt: Long
 )

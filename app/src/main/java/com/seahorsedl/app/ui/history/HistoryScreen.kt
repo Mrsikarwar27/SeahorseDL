@@ -217,7 +217,16 @@ private fun HistoryRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${preset.title} · ${formatBytes(item.sizeBytes)} · ${formatDate(item.completedAt)}",
+                text = buildString {
+                    append("${preset.title} · ${formatBytes(item.sizeBytes)}")
+                    if (item.width != null && item.height != null) {
+                        append(" · ${item.width}×${item.height}")
+                    }
+                    item.sourceLabel?.takeIf { it.isNotBlank() }?.let {
+                        append(" · $it")
+                    }
+                    append(" · ${formatDate(item.completedAt)}")
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

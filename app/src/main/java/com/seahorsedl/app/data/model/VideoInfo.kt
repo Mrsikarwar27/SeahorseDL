@@ -31,7 +31,10 @@ data class MediaSlide(
     val isVideo: Boolean,
     val durationSeconds: Long?,
     val width: Int?,
-    val height: Int?
+    val height: Int?,
+    val sourceLabel: String? = null,
+    val aspectWidth: Int? = null,
+    val aspectHeight: Int? = null
 )
 
 /**

@@ -1,6 +1,7 @@
 package com.seahorsedl.app.engine
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.util.Log
 import com.seahorsedl.app.data.datastore.EngineChannel
 import com.seahorsedl.app.data.model.MediaSlide
@@ -30,6 +31,7 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
 
 sealed interface DownloadOutcome {
     data class Success(
@@ -37,7 +39,8 @@ sealed interface DownloadOutcome {
         val sizeBytes: Long,
         val width: Int? = null,
         val height: Int? = null,
-        val qualityLabel: String? = null
+        val qualityLabel: String? = null,
+        val sourceLabel: String? = null
     ) : DownloadOutcome
     data object Interrupted : DownloadOutcome
     data class Failure(
@@ -54,7 +57,8 @@ sealed interface DownloadOutcome {
 class YtDlpEngine @Inject constructor(
     @ApplicationContext private val context: Context,
     private val fileExporter: FileExporter,
-    private val nativeEngine: NativeYouTubeEngine
+    private val nativeEngine: NativeYouTubeEngine,
+    private val instagramExtractor: InstagramPhotoExtractor
 ) {
 
     private companion object {
@@ -139,6 +143,27 @@ class YtDlpEngine @Inject constructor(
             val key = cacheKey(url, allowPlaylist)
 
             cachedInfo(key)?.let { return@withContext Result.success(it) }
+
+            // Instagram photos/carousels are extracted natively through the anonymous
+            // route chain. yt-dlp only handles Instagram videos (VideoOnly falls through).
+            if (isInstagram(url)) {
+                val native = runCatching { instagramExtractor.fetch(url) }
+                when (val extraction = native.getOrNull()) {
+                    is InstagramExtraction.Post -> {
+                        cacheInfo(key, extraction.info)
+                        return@withContext Result.success(extraction.info)
+                    }
+
+                    InstagramExtraction.VideoOnly -> Unit
+                    null -> {
+                        val error = native.exceptionOrNull()
+                            ?: IllegalStateException("Instagram extraction failed")
+                        if (!isInstagramVideoUrl(url)) {
+                            return@withContext Result.failure(error)
+                        }
+                    }
+                }
+            }
 
             // The JSON on disk is the authoritative six-hour cache. Parsing it is
             // cheap and gives an instant sheet after a process restart.
@@ -228,12 +253,27 @@ class YtDlpEngine @Inject constructor(
         playlistIndex: Int? = null,
         directImageUrl: String? = null,
         fileStem: String? = null,
+        photoWidth: Int? = null,
+        photoHeight: Int? = null,
+        photoAspectWidth: Int? = null,
+        photoAspectHeight: Int? = null,
+        photoSourceLabel: String? = null,
         onProgress: (progress: Float, etaSeconds: Long, rawLine: String) -> Unit
     ): DownloadOutcome {
         activeDownloads.incrementAndGet()
         try {
             if (directImageUrl != null) {
-                return downloadImage(taskId, directImageUrl, fileStem, onProgress)
+                return downloadImage(
+                    taskId = taskId,
+                    imageUrl = directImageUrl,
+                    fileStem = fileStem,
+                    expectedWidth = photoWidth,
+                    expectedHeight = photoHeight,
+                    aspectWidth = photoAspectWidth,
+                    aspectHeight = photoAspectHeight,
+                    sourceLabel = photoSourceLabel,
+                    onProgress = onProgress
+                )
             }
             val normalizedUrl = UrlValidator.normalizeOrNull(url) ?: url
             val platform = (UrlValidator.validate(normalizedUrl) as? UrlValidator.Result.Valid)
@@ -438,11 +478,16 @@ class YtDlpEngine @Inject constructor(
         )
     }
 
-    /** Direct image fetch for Instagram photo/carousel slides. */
+    /** Direct image fetch for Instagram photo/carousel slides, byte-for-byte. */
     private fun downloadImage(
         taskId: String,
         imageUrl: String,
         fileStem: String?,
+        expectedWidth: Int?,
+        expectedHeight: Int?,
+        aspectWidth: Int?,
+        aspectHeight: Int?,
+        sourceLabel: String?,
         onProgress: (Float, Long, String) -> Unit
     ): DownloadOutcome {
         val dir = fileExporter.tempDir(taskId)
@@ -495,8 +540,58 @@ class YtDlpEngine @Inject constructor(
                 part.copyTo(target, overwrite = true)
                 part.delete()
             }
+
+            // Verify the real served bytes with BitmapFactory bounds (no recompression).
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(target.absolutePath, bounds)
+            val actualWidth = bounds.outWidth
+            val actualHeight = bounds.outHeight
+            if (actualWidth <= 0 || actualHeight <= 0) {
+                runCatching { target.delete() }
+                return DownloadOutcome.Failure(
+                    "downloaded photo couldn't be decoded",
+                    FailureKind.INVALID_OUTPUT
+                )
+            }
+            val mismatch = when {
+                expectedWidth != null && expectedHeight != null &&
+                    expectedWidth > 0 && expectedHeight > 0 -> {
+                    if (abs(actualWidth - expectedWidth) > 2 ||
+                        abs(actualHeight - expectedHeight) > 2 ||
+                        !aspectMatches(actualWidth, actualHeight, expectedWidth, expectedHeight)
+                    ) {
+                        "photo is ${actualWidth}×$actualHeight, expected " +
+                            "${expectedWidth}×$expectedHeight"
+                    } else null
+                }
+
+                aspectWidth != null && aspectHeight != null &&
+                    aspectWidth > 0 && aspectHeight > 0 -> {
+                    if (!aspectMatches(actualWidth, actualHeight, aspectWidth, aspectHeight)) {
+                        "photo ${actualWidth}×$actualHeight doesn't match the post aspect ratio"
+                    } else null
+                }
+
+                else -> null
+            }
+            if (mismatch != null) {
+                runCatching { target.delete() }
+                return DownloadOutcome.Failure(mismatch, FailureKind.INVALID_OUTPUT)
+            }
+
+            val label = buildString {
+                append("${actualWidth}×${actualHeight}")
+                if (!sourceLabel.isNullOrBlank()) append(" · $sourceLabel")
+            }
             onProgress(1f, 0L, "")
-            DownloadOutcome.Success(target, target.length())
+            return DownloadOutcome.Success(
+                file = target,
+                sizeBytes = target.length(),
+                width = actualWidth,
+                height = actualHeight,
+                qualityLabel = label,
+                sourceLabel = sourceLabel
+            )
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             DownloadOutcome.Interrupted
@@ -505,6 +600,18 @@ class YtDlpEngine @Inject constructor(
         } finally {
             runCatching { connection?.disconnect() }
         }
+    }
+
+    private fun aspectMatches(
+        width: Int,
+        height: Int,
+        targetWidth: Int,
+        targetHeight: Int
+    ): Boolean {
+        if (width <= 0 || height <= 0 || targetWidth <= 0 || targetHeight <= 0) return false
+        val target = targetWidth.toDouble() / targetHeight.toDouble()
+        val actual = width.toDouble() / height.toDouble()
+        return abs(actual - target) / target <= 0.02
     }
 
     /** Stops the running process for [processId]. .part files are kept. */
@@ -907,6 +1014,9 @@ class YtDlpEngine @Inject constructor(
 
     private fun isInstagram(url: String): Boolean =
         url.contains("instagram.com") || url.contains("instagr.am")
+
+    private fun isInstagramVideoUrl(url: String): Boolean =
+        url.contains("/reel/") || url.contains("/reels/") || url.contains("/tv/")
 
     private fun isPlaylistUrl(url: String): Boolean =
         url.contains("/playlist?") || url.contains("list=")

@@ -102,12 +102,14 @@ fun HomeScreen(
         val message = state.errorMessage
         if (message != null) {
             val retryable = state.canRetry
-            viewModel.consumeError()
+            // Keep the key stable while the snackbar is suspended; consuming first
+            // changes the key to null and cancels the snackbar before it appears.
             val result = snackbarHostState.showSnackbar(
                 message = message,
                 actionLabel = if (retryable) "Retry" else null,
                 withDismissAction = retryable
             )
+            viewModel.consumeError()
             if (result == SnackbarResult.ActionPerformed) {
                 viewModel.analyze()
             }
@@ -160,6 +162,32 @@ fun HomeScreen(
                 },
                 onAnalyze = viewModel::analyze
             )
+
+            if (state.isAnalyzing && state.sheetState == null && state.sheetInfo == null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Loading Instagram photos…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
 
             if (state.activeTasks.isNotEmpty()) {
                 ActiveDownloadsSection(

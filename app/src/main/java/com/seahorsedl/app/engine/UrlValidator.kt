@@ -108,8 +108,15 @@ object UrlValidator {
     private fun validateInstagram(uri: URI): Result {
         val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotBlank() }
         val kind = segments.firstOrNull()?.lowercase()
-        if (kind !in setOf("reel", "reels", "p", "tv") || segments.size < 2) {
+        if (kind !in setOf("reel", "reels", "p", "tv", "share") || segments.size < 2) {
             return Result.Invalid(UNSUPPORTED_MESSAGE)
+        }
+        if (kind == "share") {
+            // Keep the whole share path; /share/reel/<code> still resolves via redirect.
+            return Result.Valid(
+                "https://www.instagram.com/${segments.joinToString("/")}/",
+                Platform.INSTAGRAM
+            )
         }
         val normalizedKind = if (kind == "reels") "reel" else kind
         return Result.Valid("https://www.instagram.com/$normalizedKind/${segments[1]}/", Platform.INSTAGRAM)

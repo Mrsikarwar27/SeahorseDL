@@ -20,7 +20,11 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): SeahorseDatabase =
         Room.databaseBuilder(context, SeahorseDatabase::class.java, SeahorseDatabase.NAME)
-            .addMigrations(SeahorseDatabase.MIGRATION_1_2, SeahorseDatabase.MIGRATION_2_3)
+            .addMigrations(
+                SeahorseDatabase.MIGRATION_1_2,
+                SeahorseDatabase.MIGRATION_2_3,
+                SeahorseDatabase.MIGRATION_3_4
+            )
             .build()
 
     @Provides

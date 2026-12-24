@@ -101,14 +101,22 @@ class HomeViewModel @Inject constructor(
         val validation = UrlValidator.validate(value)
         _uiState.update { it.copy(url = value, urlError = null, canRetry = false) }
 
-        autoFetchJob?.cancel()
-        if (validation is UrlValidator.Result.Valid) {
-            if (validation.normalizedUrl != lastAutoFetchedUrl) {
-                val seq = ++requestSeq
-                openForValidation(validation, seq)
+        when (validation) {
+            is UrlValidator.Result.Valid -> {
+                if (validation.normalizedUrl != lastAutoFetchedUrl) {
+                    autoFetchJob?.cancel()
+                    autoFetchJob = null
+                    val seq = ++requestSeq
+                    openForValidation(validation, seq)
+                }
             }
-        } else {
-            _uiState.update { it.copy(isAnalyzing = false) }
+
+            is UrlValidator.Result.Invalid -> {
+                autoFetchJob?.cancel()
+                autoFetchJob = null
+                requestSeq++
+                _uiState.update { it.copy(isAnalyzing = false, sheetInfo = null, sheetState = null) }
+            }
         }
     }
 
@@ -123,6 +131,7 @@ class HomeViewModel @Inject constructor(
         SeahorseTrace.reset()
         SeahorseTrace.mark("url_detected")
         autoFetchJob?.cancel()
+        autoFetchJob = null
         val seq = ++requestSeq
         _uiState.update {
             it.copy(
@@ -134,7 +143,14 @@ class HomeViewModel @Inject constructor(
         }
         when (val validation = UrlValidator.validate(url)) {
             is UrlValidator.Result.Invalid -> {
-                _uiState.update { it.copy(urlError = validation.message) }
+                _uiState.update {
+                    it.copy(
+                        urlError = validation.message,
+                        isAnalyzing = false,
+                        sheetInfo = null,
+                        sheetState = null
+                    )
+                }
             }
 
             is UrlValidator.Result.Valid -> {
@@ -155,6 +171,7 @@ class HomeViewModel @Inject constructor(
 
             is UrlValidator.Result.Valid -> {
                 autoFetchJob?.cancel()
+                autoFetchJob = null
                 val seq = ++requestSeq
                 _uiState.update { it.copy(url = validation.normalizedUrl) }
                 openForValidation(validation, seq)
@@ -247,8 +264,15 @@ class HomeViewModel @Inject constructor(
                 canRetry = false
             )
         }
-        viewModelScope.launch {
-            val result = repository.fetchInfo(url)
+        autoFetchJob?.cancel()
+        autoFetchJob = viewModelScope.launch {
+            val result = try {
+                repository.fetchInfo(url)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
             if (seq != requestSeq) return@launch
             result.fold(
                 onSuccess = { info ->
@@ -289,10 +313,18 @@ class HomeViewModel @Inject constructor(
                         }
                     }
                 },
-                onFailure = {
-                    // Let the user start the download and see the error on the card.
+                onFailure = { error ->
                     if (seq == requestSeq) {
-                        openQualitySheet(url, UrlValidator.Platform.INSTAGRAM, seq)
+                        val failure = ErrorMapper.classify(error.message, isInstagram = true)
+                        _uiState.update {
+                            it.copy(
+                                isAnalyzing = false,
+                                sheetInfo = null,
+                                sheetState = null,
+                                errorMessage = failure.message,
+                                canRetry = failure.retryable
+                            )
+                        }
                     }
                 }
             )
@@ -301,6 +333,7 @@ class HomeViewModel @Inject constructor(
 
     fun dismissSheet() {
         autoFetchJob?.cancel()
+        autoFetchJob = null
         requestSeq++
         _uiState.update {
             it.copy(
@@ -370,7 +403,7 @@ class HomeViewModel @Inject constructor(
     }.getOrDefault("")
 
     private fun isInstagramPostUrl(url: String): Boolean =
-        Regex("""(?:instagram\.com|instagr\.am)/(?:p|tv)/""").containsMatchIn(url)
+        Regex("""(?:instagram\.com|instagr\.am)/(?:p|tv|share)/""").containsMatchIn(url)
 
     fun downloadSlides(slides: List<MediaSlide>) {
         val info = _uiState.value.sheetInfo ?: return
@@ -378,7 +411,18 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             val preset = _uiState.value.lastPreset
             runCatching { repository.enqueueSlides(info, slides, preset) }
-                .onSuccess {
+                .onSuccess { count ->
+                    if (count <= 0) {
+                        _uiState.update {
+                            it.copy(
+                                sheetInfo = null,
+                                sheetState = null,
+                                errorMessage = "Couldn't prepare these photos. Please try again.",
+                                canRetry = true
+                            )
+                        }
+                        return@onSuccess
+                    }
                     _uiState.update {
                         it.copy(
                             sheetInfo = null,
